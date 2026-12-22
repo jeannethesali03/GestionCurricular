@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, CheckCircle2, Save, Plus, Trash2, BookOpen, AlertCircle } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { ModalReferencia } from '../../components/modals/ModalReferencia';
 import { ModalAlertaSalida } from '../../components/modals/ModalAlertaSalida';
+import { planesApi } from '../../services/planesApi';
 
 export interface ActividadItem {
   id: string;
@@ -48,6 +49,36 @@ export const ProgramacionActividades: React.FC = () => {
 
   const [modalSalidaAbierto, setModalSalidaAbierto] = useState(false);
   const [rutaDestinoPendiente, setRutaDestinoPendiente] = useState<string | null>(null);
+  const [errorGuardado, setErrorGuardado] = useState('');
+
+  useEffect(() => {
+    const id = Number(planId);
+    if (!Number.isInteger(id) || id <= 0) return;
+    planesApi.obtenerDetalles(id).then((detalle) => {
+      const datos = detalle.actividades ?? [];
+      const areasGuardadas = new Map<number, AreaActividades>();
+      datos.forEach((actividad) => {
+        let area = areasGuardadas.get(actividad.idArea);
+        if (!area) {
+          area = {
+            id: String(actividad.idArea),
+            nombreArea: actividad.nombreArea ?? '',
+            actividades: [],
+          };
+          areasGuardadas.set(actividad.idArea, area);
+        }
+        area.actividades.push({
+          id: String(actividad.idActividad),
+          actividad: actividad.nombreActividad ?? '',
+          fechaInicio: actividad.fechaInicio.slice(0, 7),
+          fechaFin: actividad.fechaFin.slice(0, 7),
+          responsable: actividad.responsableImplementacion,
+          observaciones: actividad.observacion ?? '',
+        });
+      });
+      if (areasGuardadas.size) setAreas([...areasGuardadas.values()]);
+    }).catch((error: unknown) => setErrorGuardado(error instanceof Error ? error.message : 'No se pudo cargar la programación.'));
+  }, [planId]);
 
   if (!user) return null;
 
@@ -145,7 +176,7 @@ export const ProgramacionActividades: React.FC = () => {
     );
   };
 
-  const handleGuardar = (e: React.FormEvent) => {
+  const handleGuardar = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorFechas(null);
 
@@ -159,8 +190,21 @@ export const ProgramacionActividades: React.FC = () => {
       }
     }
 
-    setGuardadoExitoso(true);
-    setTimeout(() => setGuardadoExitoso(false), 4000);
+    try {
+      await planesApi.actualizarSeccion(Number(planId), 'programacion-actividades', {
+        programacionActividades: areas.map(({ nombreArea, actividades }) => ({
+          nombreArea,
+          actividades: actividades.map(({ actividad, fechaInicio, fechaFin, responsable, observaciones }) => ({
+            actividad, fechaInicio, fechaFin, responsable, observaciones,
+          })),
+        })),
+      });
+      setErrorGuardado('');
+      setGuardadoExitoso(true);
+      setTimeout(() => setGuardadoExitoso(false), 4000);
+    } catch (error) {
+      setErrorGuardado(error instanceof Error ? error.message : 'No se pudo guardar la programación.');
+    }
   };
 
   return (
@@ -395,7 +439,7 @@ export const ProgramacionActividades: React.FC = () => {
 
           <div className="pt-6 border-t border-gray-100 flex flex-col sm:flex-row items-center justify-between gap-4">
             <div className="w-full sm:w-auto">
-              {guardadoExitoso ? (
+              {errorGuardado ? errorGuardado : guardadoExitoso ? (
                 <span className="inline-flex items-center gap-2 bg-[#8CB83C]/20 border border-[#8CB83C] text-[#2D5A1E] text-xs font-bold px-4 py-2 rounded-xl transition-all">
                   <CheckCircle2 className="w-4 h-4 text-[#4C8C23] shrink-0" />
                   ¡Programación guardada con éxito!

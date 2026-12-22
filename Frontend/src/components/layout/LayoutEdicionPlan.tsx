@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Outlet, useNavigate, useLocation } from 'react-router-dom';
 import { ModalAlertaSalida } from '../modals/ModalAlertaSalida';
 import { asignaturasApi } from '../../services/asignaturasApi';
+import { planesApi } from '../../services/planesApi';
 
 export const LayoutEdicionPlan: React.FC = () => {
   const navigate = useNavigate();
@@ -33,6 +34,83 @@ export const LayoutEdicionPlan: React.FC = () => {
     const generacion = ++generacionBloqueo.current;
     solicitudBloqueo.current = null;
     const partes = location.pathname.split('/').filter(Boolean);
+    if (partes[0] === 'planes' && partes[1] && partes[2]) {
+      const planId = Number(partes[1]);
+      const vista = partes[2];
+      if (!Number.isInteger(planId) || planId <= 0) {
+        setBloqueoVerificando(false);
+        setBloqueoError('El plan indicado no es válido.');
+        return;
+      }
+      solicitudBloqueo.current = { generacion, asignaturaId: planId, vista };
+      let vigente = true;
+      let intervalo: number | undefined;
+      let ultimaActividad = Date.now();
+      let ultimaRenovacion = Date.now();
+      let bloqueoLiberado = false;
+      setBloqueoVerificando(true);
+      setBloqueoError('');
+      const registrarActividad = () => {
+        ultimaActividad = Date.now();
+      };
+      const liberarAlSalir = () => {
+        if (bloqueoLiberado) return;
+        bloqueoLiberado = true;
+        if (bloqueoActivo.current?.asignaturaId === planId
+          && bloqueoActivo.current.vista === vista) {
+          void planesApi.liberarBloqueo(planId, vista);
+          bloqueoActivo.current = null;
+        }
+      };
+      planesApi.adquirirBloqueo(planId, vista)
+        .then(() => {
+          if (!vigente) {
+            const solicitudActual = solicitudBloqueo.current;
+            const reutilizadoPorEfectoActual = solicitudActual !== null
+              && solicitudActual.generacion !== generacion
+              && solicitudActual.asignaturaId === planId
+              && solicitudActual.vista === vista;
+            if (!reutilizadoPorEfectoActual)
+              void planesApi.liberarBloqueo(planId, vista);
+            return;
+          }
+          bloqueoActivo.current = { asignaturaId: planId, vista };
+              ultimaActividad = Date.now();
+              ultimaRenovacion = Date.now();
+          intervalo = window.setInterval(() => {
+                if (Date.now() - ultimaActividad >= 5 * 60 * 1000) {
+                  liberarAlSalir();
+                  navigate(`/planes/${planId}`, { replace: true });
+                  return;
+                }
+                if (Date.now() - ultimaRenovacion >= 30000) {
+                  ultimaRenovacion = Date.now();
+            void planesApi.renovarBloqueo(planId, vista).catch(() => {
+              liberarAlSalir();
+              navigate(`/planes/${planId}`, { replace: true });
+            });
+                }
+              }, 10000);
+          setBloqueoVerificando(false);
+        })
+        .catch((error: unknown) => {
+          if (!vigente) return;
+          setBloqueoVerificando(false);
+          setBloqueoError(error instanceof Error
+            ? error.message
+            : 'Esta sección está siendo editada por otro usuario.');
+        });
+      const eventosActividad = ['pointerdown', 'pointermove', 'keydown', 'keyup', 'input', 'change', 'scroll', 'touchstart', 'touchmove', 'wheel'];
+      eventosActividad.forEach((evento) => window.addEventListener(evento, registrarActividad, { passive: true }));
+      window.addEventListener('beforeunload', liberarAlSalir);
+      return () => {
+        vigente = false;
+        if (intervalo) window.clearInterval(intervalo);
+        eventosActividad.forEach((evento) => window.removeEventListener(evento, registrarActividad));
+        window.removeEventListener('beforeunload', liberarAlSalir);
+        liberarAlSalir();
+      };
+    }
     if (partes[0] !== 'asignaturas' || !partes[1] || !partes[2]) {
       setBloqueoVerificando(false);
       setBloqueoError('');

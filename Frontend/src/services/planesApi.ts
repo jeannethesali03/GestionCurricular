@@ -1,0 +1,155 @@
+import { API_BASE_URL, authHeaders } from '../config/api';
+
+export interface PlanEstudioApi {
+  idPlan: number;
+  idCarrera: number;
+  nombreCarrera: string | null;
+  nombreFacultad: string | null;
+  nombreSede: string | null;
+  modalidad: 'presencial' | 'nopresencial' | 'semipresencial';
+  cicloInicio: string;
+  cicloFin: string;
+  duracionSemanas: string | null;
+  fechaAprobacion: string | null;
+  estadoPlan: 'borrador' | 'en_revision' | 'aprobado' | 'saliente_historico' | 'desactivado';
+  imagenPensum: string | null;
+  fundamentacion: string | null;
+  justificacion: string | null;
+  diagnostico: string | null;
+  politicasImplementacion: string | null;
+  tituloOtorgar: string | null;
+  requisitosIngreso: string | null;
+  requisitosServicioSocial: string | null;
+  requisitosPermanenciaGraduacion: string | null;
+  asignaturasCicloExtraordinario: string | null;
+  ingresosEquivalenciasExtranjero: string | null;
+  equivalenciaCreditosUvs: string | null;
+  politicasAbsorcion: string | null;
+  justificacionAbsorcion: string | null;
+  servicioSocialPracticasProfesionales: string | null;
+  orientacionMetodologica: string | null;
+}
+
+export interface PlanDetalleApi {
+  plan: PlanEstudioApi;
+  asignaturas?: {
+    idAsignatura: number;
+    codigoAsignatura: string;
+    nombreAsignatura: string;
+    numeroCiclo: number;
+    numeroOrden: number;
+  }[];
+  asignaturasFacultad?: {
+    idAsignatura: number;
+    codigoAsignatura: string;
+    nombreAsignatura: string;
+  }[];
+  tematicasLey?: {
+    nombre: string | null;
+    legislacion: string | null;
+    estrategias: string | null;
+    asignaturas: number[];
+  }[];
+  actividades?: {
+    idActividad: number;
+    idArea: number;
+    nombreArea: string | null;
+    nombreActividad: string | null;
+    fechaInicio: string;
+    fechaFin: string;
+    responsableImplementacion: string;
+    observacion: string | null;
+  }[];
+  orientacionesMetodologicas?: { nombre: string | null; descripcion: string | null }[];
+  requisitosPermanenciaGraduacion?: { nombre: string | null; descripcion: string | null }[];
+  evaluacionesAprendizaje?: { nombre: string | null; descripcion: string | null }[];
+  materialesDidacticos?: {
+    nombre: string | null;
+    descripcion: string | null;
+    imagen: string | null;
+  }[];
+  perfilesCurriculares?: {
+    perfilesIngreso: { nombre: string | null; descripcion: string }[];
+    perfilesEgreso: { nombre: string | null; descripcion: string }[];
+  }[];
+  planesAbsorcion?: {
+    asignatura: { idAsignatura: number; nombreAsignatura: string };
+    equivalente: { idAsignaturaEquivalente: number; nombreAsignatura: string };
+  }[];
+  objetivosCarrera?: {
+    idObjetivoCarrera: number;
+    tipo: string;
+    descripcionObjetivo: string;
+    matricesCongruencia: {
+      idMatrizCongruencia: number;
+      competenciaDiagnostico: string;
+      asignaturas: { idAsignatura: number; codigoAsignatura: string; nombreAsignatura: string }[];
+    }[];
+  }[];
+  matricesCongruencia?: {
+    idMatrizCongruencia: number;
+    idObjetivoCarrera: number;
+    competenciaDiagnostico: string;
+    asignaturas: { idAsignatura: number; nombreAsignatura: string }[];
+  }[];
+  [key: string]: unknown;
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    ...init,
+    credentials: 'include',
+    headers: {
+      ...authHeaders(),
+      ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
+      ...init?.headers,
+    },
+  });
+  if (!response.ok) {
+    let message = `Error HTTP ${response.status}`;
+    const body = await response.text();
+    try {
+      const problem = JSON.parse(body) as { title?: string; detail?: string };
+      message = problem.detail || problem.title || message;
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+      message = `Error HTTP ${response.status}: ${response.statusText}`;
+    }
+    throw new Error(message);
+  }
+  if (response.status === 204) return undefined as T;
+  return response.json() as Promise<T>;
+}
+
+export const planesApi = {
+  listar: (incluirDesactivados = false) =>
+    request<PlanEstudioApi[]>(`/api/planes-estudio?incluirDesactivados=${incluirDesactivados}`),
+  obtener: (id: number) => request<PlanEstudioApi>(`/api/planes-estudio/${id}`),
+  obtenerDetalles: (id: number) => request<PlanDetalleApi>(`/api/planes-estudio/${id}/detalles`),
+  crear: (datos: {
+    idCarrera: number;
+    modalidad: 'presencial' | 'nopresencial' | 'semipresencial';
+    cicloInicio: string;
+    cicloFin: string;
+    fechaAprobacion?: string | null;
+    estadoPlan?: 'borrador';
+    tituloOtorgar?: string;
+  }) => request<PlanEstudioApi>('/api/planes-estudio', { method: 'POST', body: JSON.stringify(datos) }),
+  actualizar: (id: number, datos: Record<string, unknown>) =>
+    request<PlanEstudioApi>(`/api/planes-estudio/${id}`, { method: 'PUT', body: JSON.stringify(datos) }),
+  cambiarEstado: (id: number, estado: 'borrador' | 'en_revision' | 'aprobado' | 'desactivado') =>
+    request<void>(`/api/planes-estudio/${id}/estado`, { method: 'PUT', body: JSON.stringify({ estado }) }),
+  desactivar: (id: number) => request<void>(`/api/planes-estudio/${id}`, { method: 'DELETE' }),
+  obtenerBloqueos: (id: number) => request<Record<string, string>>(`/api/planes-estudio/${id}/bloqueos`),
+  adquirirBloqueo: (id: number, vista: string) =>
+    request<{ usuarioId: string; nombreUsuario: string }>(`/api/planes-estudio/${id}/bloqueos/${vista}`, { method: 'POST' }),
+  renovarBloqueo: (id: number, vista: string) =>
+    request<void>(`/api/planes-estudio/${id}/bloqueos/${vista}/renovar`, { method: 'PUT' }),
+  liberarBloqueo: (id: number, vista: string) =>
+    request<void>(`/api/planes-estudio/${id}/bloqueos/${vista}`, { method: 'DELETE', keepalive: true }),
+  actualizarSeccion: (id: number, vista: string, datos: Record<string, unknown>) =>
+    request<void>(`/api/planes-estudio/${id}/secciones/${vista}`, {
+      method: 'PUT',
+      body: JSON.stringify(datos),
+    }),
+};

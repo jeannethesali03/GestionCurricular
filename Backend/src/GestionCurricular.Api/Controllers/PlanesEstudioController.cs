@@ -3,12 +3,20 @@ using GestionCurricular.Domain.Entities;
 using GestionCurricular.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.AspNetCore.Authorization;
+using GestionCurricular.Api.Services;
+using System.Security.Claims;
+using System.Text.Json;
+using System.Globalization;
 
 namespace GestionCurricular.Api.Controllers;
 
 [ApiController]
+[Authorize]
 [Route("api/planes-estudio")]
-public sealed class PlanesEstudioController(GestionCurricularDbContext db) : ControllerBase
+public sealed class PlanesEstudioController(
+    GestionCurricularDbContext db,
+    PlanEdicionLockService locks) : ControllerBase
 {
     [HttpGet("{id:int}/detalles")]
     [ProducesResponseType(StatusCodes.Status200OK)]
@@ -18,6 +26,9 @@ public sealed class PlanesEstudioController(GestionCurricularDbContext db) : Con
         [FromQuery] bool incluirInactivos = false,
         CancellationToken cancellationToken = default)
     {
+        var actor = await ObtenerUsuarioActualAsync(cancellationToken);
+        if (actor is null) return Unauthorized();
+
         var plan = await db.PlanesEstudio
             .AsNoTracking()
             .AsSplitQuery()
@@ -40,12 +51,41 @@ public sealed class PlanesEstudioController(GestionCurricularDbContext db) : Con
             .Include(entity => entity.MatricesCambios).ThenInclude(matriz => matriz.Asignatura)
             .Include(entity => entity.MatricesCongruencia)
                 .ThenInclude(matriz => matriz.Asignaturas).ThenInclude(relacion => relacion.Asignatura)
+            .Include(entity => entity.Asignaturas).ThenInclude(relacion => relacion.Asignatura)
             .FirstOrDefaultAsync(entity => entity.IdPlan == id, cancellationToken);
 
         if (plan is null)
         {
             return NotFound();
         }
+        if (!await PuedeAccederAsync(actor, plan, cancellationToken))
+        {
+            return NotFound();
+        }
+
+        var idsAsignaturasPlan = plan.Asignaturas.Select(item => item.IdAsignatura).ToArray();
+        var asignaturasFacultad = await db.AsignaturasCarrera.AsNoTracking()
+            .Where(relacion => relacion.Carrera.IdFacultad == plan.Carrera.IdFacultad
+                && relacion.Asignatura.EstadoAsignatura == EstadoAsignatura.Activo)
+            .Select(relacion => new
+            {
+                relacion.IdAsignatura,
+                relacion.Asignatura.CodigoAsignatura,
+                relacion.Asignatura.NombreAsignatura
+            })
+            .Distinct()
+            .ToListAsync(cancellationToken);
+        var tematicasLey = await db.TematicasLey.AsNoTracking()
+            .Where(item => item.IdPlan == id
+                && (!item.IdAsignatura.HasValue || idsAsignaturasPlan.Contains(item.IdAsignatura.Value)))
+            .Select(item => new
+            {
+                item.IdAsignatura,
+                item.Nombre,
+                item.Legislacion,
+                item.OtrasEstrategias
+            })
+            .ToListAsync(cancellationToken);
 
         return Ok(new
         {
@@ -132,6 +172,7 @@ public sealed class PlanesEstudioController(GestionCurricularDbContext db) : Con
                                 .Select(relacion => new
                                 {
                                     relacion.IdAsignatura,
+                                    relacion.Asignatura.CodigoAsignatura,
                                     relacion.Asignatura.NombreAsignatura,
                                     estado = "activo"
                                 })
@@ -171,9 +212,21 @@ public sealed class PlanesEstudioController(GestionCurricularDbContext db) : Con
                 .Select(item => new
                 {
                     item.IdPlanAbsorcion,
-                    asignatura = new { item.IdAsignatura, item.Asignatura.NombreAsignatura },
-                    equivalente = new { item.IdAsignaturaEquivalente, item.AsignaturaEquivalente.NombreAsignatura },
+                    asignatura = new { item.IdAsignatura, item.Asignatura.CodigoAsignatura, item.Asignatura.NombreAsignatura },
+                    equivalente = new { item.IdAsignaturaEquivalente, item.AsignaturaEquivalente.CodigoAsignatura, item.AsignaturaEquivalente.NombreAsignatura },
                     estado = "activo"
+                }),
+            asignaturasFacultad,
+            tematicasLey = tematicasLey
+                .GroupBy(item => new { item.Nombre, item.Legislacion, item.OtrasEstrategias })
+                .Select(grupo => new
+                {
+                    grupo.Key.Nombre,
+                    grupo.Key.Legislacion,
+                    estrategias = grupo.Key.OtrasEstrategias,
+                    asignaturas = grupo.Where(item => item.IdAsignatura.HasValue)
+                        .Select(item => item.IdAsignatura!.Value)
+                        .Distinct()
                 }),
             matricesCambios = plan.MatricesCambios
                 .Select(item => new
@@ -201,6 +254,16 @@ public sealed class PlanesEstudioController(GestionCurricularDbContext db) : Con
                             relacion.Asignatura.NombreAsignatura,
                             estado = "activo"
                         })
+                }),
+            asignaturas = plan.Asignaturas
+                .Select(relacion => new
+                {
+                    relacion.IdAsignatura,
+                    relacion.Asignatura.CodigoAsignatura,
+                    relacion.Asignatura.NombreAsignatura,
+                    relacion.NumeroCiclo,
+                    relacion.NumeroOrden,
+                    estado = "activo"
                 })
         });
     }
@@ -211,9 +274,14 @@ public sealed class PlanesEstudioController(GestionCurricularDbContext db) : Con
         [FromQuery] bool incluirDesactivados = false,
         CancellationToken cancellationToken = default)
     {
+        var actor = await ObtenerUsuarioActualAsync(cancellationToken);
+        if (actor is null) return Unauthorized();
+
         var query = db.PlanesEstudio
             .AsNoTracking()
             .Include(plan => plan.Carrera)
+                .ThenInclude(carrera => carrera.Facultad)
+                .ThenInclude(facultad => facultad.Sede)
             .AsQueryable();
 
         if (!incluirDesactivados)
@@ -224,6 +292,21 @@ public sealed class PlanesEstudioController(GestionCurricularDbContext db) : Con
                 && plan.Carrera.EstadoRegistro == EstadoRegistro.Activo
                 && plan.Carrera.Facultad.EstadoRegistro == EstadoRegistro.Activo
                 && plan.Carrera.Facultad.Sede.EstadoRegistro == EstadoRegistro.Activo);
+        }
+
+        if (!EsSuper(actor.Rol.NombreRol))
+        {
+            if (EsAdministrador(actor.Rol.NombreRol))
+            {
+                query = query.Where(plan => actor.IdFacultad != null
+                    && plan.Carrera.IdFacultad == actor.IdFacultad);
+            }
+            else
+            {
+                query = query.Where(plan =>
+                    db.UsuariosParticipantesPlan.Any(relacion =>
+                        relacion.IdPlan == plan.IdPlan && relacion.IdUsuario == actor.IdUsuario));
+            }
         }
 
         var planes = await query
@@ -240,14 +323,19 @@ public sealed class PlanesEstudioController(GestionCurricularDbContext db) : Con
         int id,
         CancellationToken cancellationToken)
     {
+        var actor = await ObtenerUsuarioActualAsync(cancellationToken);
+        if (actor is null) return Unauthorized();
+
         var plan = await db.PlanesEstudio
             .AsNoTracking()
             .Include(entity => entity.Carrera)
+                .ThenInclude(carrera => carrera.Facultad)
+                .ThenInclude(facultad => facultad.Sede)
             .FirstOrDefaultAsync(entity => entity.IdPlan == id, cancellationToken);
 
-        return plan is null
-            ? NotFound()
-            : Ok(ConvertirRespuesta(plan));
+        if (plan is null || !await PuedeAccederAsync(actor, plan, cancellationToken))
+            return NotFound();
+        return Ok(ConvertirRespuesta(plan));
     }
 
     [HttpPost]
@@ -257,6 +345,11 @@ public sealed class PlanesEstudioController(GestionCurricularDbContext db) : Con
         PlanEstudioRequest request,
         CancellationToken cancellationToken)
     {
+        var actor = await ObtenerUsuarioActualAsync(cancellationToken);
+        if (actor is null) return Unauthorized();
+        if (!EsSuper(actor.Rol.NombreRol) && !EsAdministrador(actor.Rol.NombreRol))
+            return NotFound();
+
         var validacion = ValidarEstado(request.EstadoPlan);
         if (validacion is not null)
         {
@@ -269,6 +362,14 @@ public sealed class PlanesEstudioController(GestionCurricularDbContext db) : Con
         if (carreraInvalida is not null)
         {
             return carreraInvalida;
+        }
+        if (EsAdministrador(actor.Rol.NombreRol)
+            && await db.Carreras.AnyAsync(carrera =>
+                carrera.IdCarrera == request.IdCarrera
+                && carrera.IdFacultad != actor.IdFacultad,
+                cancellationToken))
+        {
+            return NotFound();
         }
 
         var plan = new PlanEstudio
@@ -287,6 +388,29 @@ public sealed class PlanesEstudioController(GestionCurricularDbContext db) : Con
             ConvertirRespuesta(plan));
     }
 
+    [HttpPut("{id:int}/estado")]
+    public async Task<IActionResult> CambiarEstado(
+        int id,
+        EstadoPlanRequest request,
+        CancellationToken cancellationToken)
+    {
+        var actor = await ObtenerUsuarioActualAsync(cancellationToken);
+        if (actor is null) return Unauthorized();
+        if (!EsSuper(actor.Rol.NombreRol)) return NotFound();
+        var plan = await db.PlanesEstudio.FirstOrDefaultAsync(item => item.IdPlan == id, cancellationToken);
+        if (plan is null) return NotFound();
+        plan.EstadoPlan = request.Estado switch
+        {
+            "borrador" => EstadoPlanEstudio.Borrador,
+            "en_revision" => EstadoPlanEstudio.EnRevision,
+            "aprobado" => EstadoPlanEstudio.Aprobado,
+            "desactivado" => EstadoPlanEstudio.Desactivado,
+            _ => plan.EstadoPlan
+        };
+        await db.SaveChangesAsync(cancellationToken);
+        return NoContent();
+    }
+
     [HttpPut("{id:int}")]
     [ProducesResponseType(typeof(PlanEstudioResponse), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
@@ -296,12 +420,17 @@ public sealed class PlanesEstudioController(GestionCurricularDbContext db) : Con
         PlanEstudioRequest request,
         CancellationToken cancellationToken)
     {
+        var actor = await ObtenerUsuarioActualAsync(cancellationToken);
+        if (actor is null) return Unauthorized();
         var plan = await db.PlanesEstudio
             .FirstOrDefaultAsync(entity => entity.IdPlan == id, cancellationToken);
         if (plan is null)
         {
             return NotFound();
         }
+        if (!await PuedeAccederAsync(actor, plan, cancellationToken)
+            || EsUsuarioEstandar(actor.Rol.NombreRol))
+            return NotFound();
 
         if (plan.EstadoPlan == EstadoPlanEstudio.Desactivado)
         {
@@ -340,6 +469,9 @@ public sealed class PlanesEstudioController(GestionCurricularDbContext db) : Con
         int id,
         CancellationToken cancellationToken)
     {
+        var actor = await ObtenerUsuarioActualAsync(cancellationToken);
+        if (actor is null) return Unauthorized();
+        if (!EsSuper(actor.Rol.NombreRol)) return NotFound();
         var plan = await db.PlanesEstudio
             .FirstOrDefaultAsync(entity => entity.IdPlan == id, cancellationToken);
         if (plan is null)
@@ -356,6 +488,715 @@ public sealed class PlanesEstudioController(GestionCurricularDbContext db) : Con
         await db.SaveChangesAsync(cancellationToken);
 
         return NoContent();
+    }
+
+    [HttpGet("{id:int}/bloqueos")]
+    public async Task<IActionResult> ObtenerBloqueos(int id, CancellationToken cancellationToken)
+    {
+        var actor = await ObtenerUsuarioActualAsync(cancellationToken);
+        if (actor is null) return Unauthorized();
+        var plan = await db.PlanesEstudio.AsNoTracking()
+            .Include(item => item.Carrera)
+            .FirstOrDefaultAsync(item => item.IdPlan == id, cancellationToken);
+        if (plan is null || !await PuedeAccederAsync(actor, plan, cancellationToken))
+            return NotFound();
+
+        var usuarioId = actor.IdUsuario.ToString();
+        return Ok(locks.ObtenerBloqueos(id, usuarioId, VistasPlan));
+    }
+
+    [HttpPost("{id:int}/bloqueos/{vista}")]
+    public async Task<IActionResult> AdquirirBloqueo(
+        int id,
+        string vista,
+        CancellationToken cancellationToken)
+    {
+        if (!VistasPlan.Contains(vista)) return BadRequest();
+        var actor = await ObtenerUsuarioActualAsync(cancellationToken);
+        if (actor is null) return Unauthorized();
+        var plan = await db.PlanesEstudio.AsNoTracking()
+            .Include(item => item.Carrera)
+            .FirstOrDefaultAsync(item => item.IdPlan == id, cancellationToken);
+        if (plan is null || !await PuedeAccederAsync(actor, plan, cancellationToken))
+            return NotFound();
+        if (plan.EstadoPlan == EstadoPlanEstudio.Desactivado)
+            return Conflict(new ProblemDetails { Title = "No se puede editar un plan desactivado.", Status = 409 });
+
+        var usuarioId = actor.IdUsuario.ToString();
+        var resultado = locks.Adquirir(id, vista, usuarioId, actor.NombreCompleto);
+        if (!resultado.Adquirido)
+            return Conflict(new ProblemDetails { Title = $"Esta sección está siendo editada por {resultado.NombreUsuario}.", Status = 409 });
+        return Ok(new { usuarioId, nombreUsuario = actor.NombreCompleto });
+    }
+
+    [HttpPut("{id:int}/bloqueos/{vista}/renovar")]
+    public async Task<IActionResult> RenovarBloqueo(int id, string vista, CancellationToken cancellationToken)
+    {
+        var actor = await ObtenerUsuarioActualAsync(cancellationToken);
+        if (actor is null) return Unauthorized();
+        if (!locks.Renovar(id, vista, actor.IdUsuario.ToString()))
+            return Conflict(new ProblemDetails { Title = "El bloqueo de esta sección ya no está vigente.", Status = 409 });
+        return NoContent();
+    }
+
+    [HttpDelete("{id:int}/bloqueos/{vista}")]
+    public IActionResult LiberarBloqueo(int id, string vista)
+    {
+        var usuarioId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (!string.IsNullOrWhiteSpace(usuarioId))
+            locks.Liberar(id, vista, usuarioId);
+        return NoContent();
+    }
+
+    [HttpPut("{id:int}/secciones/{vista}")]
+    public async Task<IActionResult> ActualizarSeccion(
+        int id,
+        string vista,
+        Dictionary<string, JsonElement> datos,
+        CancellationToken cancellationToken)
+    {
+        if (!VistasPlan.Contains(vista)) return NotFound();
+        var actor = await ObtenerUsuarioActualAsync(cancellationToken);
+        if (actor is null) return Unauthorized();
+        var plan = await db.PlanesEstudio
+            .Include(item => item.Carrera)
+            .FirstOrDefaultAsync(item => item.IdPlan == id, cancellationToken);
+        if (plan is null || !await PuedeAccederAsync(actor, plan, cancellationToken))
+            return NotFound();
+        if (plan.EstadoPlan == EstadoPlanEstudio.Desactivado)
+            return Conflict(new ProblemDetails { Title = "No se puede editar un plan desactivado.", Status = 409 });
+        var claveConNombreLimitado = vista switch
+        {
+            "perfil-ingreso" => "perfilesIngreso",
+            "perfil-profesional" => "perfilesEgreso",
+            "materiales" => "materiales",
+            _ => null
+        };
+        if (claveConNombreLimitado is not null
+            && ObtenerArreglo(datos, claveConNombreLimitado)
+                .Any(item => ObtenerTexto(item, "titulo")?.Length > 150))
+            return BadRequest(new ProblemDetails { Title = "El título no puede superar los 150 caracteres.", Status = 400 });
+
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        switch (vista)
+        {
+            case "generalidades-carrera":
+                plan.TituloOtorgar = ObtenerTexto(datos, "tituloOtorgar");
+                plan.Modalidad = ObtenerModalidad(datos, "modalidad", plan.Modalidad);
+                plan.RequisitosIngreso = ObtenerTexto(datos, "requisitosIngreso");
+                plan.CicloInicio = ObtenerTexto(datos, "cicloInicio", plan.CicloInicio);
+                plan.CicloFin = ObtenerTexto(datos, "cicloFin", plan.CicloFin);
+                var duracionSemanas = ObtenerTexto(datos, "duracionSemanas", plan.DuracionSemanas)?.Trim();
+                if (duracionSemanas?.Length > 50)
+                    return BadRequest(new ProblemDetails { Title = "La duración en semanas no puede superar los 50 caracteres.", Status = 400 });
+                plan.DuracionSemanas = duracionSemanas;
+                break;
+            case "fundamentacion":
+                plan.Fundamentacion = ObtenerTexto(datos, "fundamentacion");
+                break;
+            case "justificacion":
+                plan.Justificacion = ObtenerTexto(datos, "justificacion");
+                break;
+            case "servicio-social":
+            case "practicas":
+                plan.ServicioSocialPracticasProfesionales = ObtenerTexto(datos, "texto");
+                break;
+            case "estructura-curricular":
+                plan.AsignaturasCicloExtraordinario = ObtenerTexto(datos, "asignaturasCicloExtraordinario");
+                plan.IngresosEquivalenciasExtranjero = ObtenerTexto(datos, "ingresosEquivalenciasExtranjero");
+                plan.EquivalenciaCreditosUvs = ObtenerTexto(datos, "equivalenciaCreditosUvs");
+                plan.ImagenPensum = ObtenerTexto(datos, "imagenPensum");
+                break;
+            case "tematica-ley":
+                var errorTematica = await GuardarTematicaLeyAsync(id, datos, cancellationToken);
+                if (errorTematica is not null) return BadRequest(new ProblemDetails { Title = errorTematica, Status = 400 });
+                break;
+            case "objetivos-carrera":
+                await GuardarObjetivosCarreraAsync(
+                    id,
+                    datos,
+                    cancellationToken);
+                break;
+            case "perfil-ingreso":
+                await GuardarPerfilesAsync(id, datos, "perfilesIngreso", ingreso: true, cancellationToken);
+                break;
+            case "perfil-profesional":
+                await GuardarPerfilesAsync(id, datos, "perfilesEgreso", ingreso: false, cancellationToken);
+                break;
+            case "materiales":
+                await GuardarMaterialesAsync(id, datos, cancellationToken);
+                break;
+            case "programacion-actividades":
+                var errorActividades = await GuardarActividadesAsync(id, datos, cancellationToken);
+                if (errorActividades is not null) return BadRequest(new ProblemDetails { Title = errorActividades, Status = 400 });
+                break;
+            case "orientaciones":
+                plan.OrientacionMetodologicaTexto = ObtenerTexto(datos, "orientacionMetodologica");
+                await GuardarOrientacionesAsync(id, datos, cancellationToken);
+                break;
+            case "permanencia":
+                plan.RequisitosPermanenciaGraduacionTexto = ObtenerTexto(datos, "descripcionGeneral");
+                await GuardarRequisitosAsync(id, datos, cancellationToken);
+                break;
+            case "plan-absorcion":
+                plan.PoliticasAbsorcion = ObtenerTexto(datos, "politicas");
+                plan.JustificacionAbsorcion = ObtenerTexto(datos, "justificacion");
+                var errorAbsorcion = await GuardarPlanAbsorcionAsync(
+                    id, plan.Carrera.IdFacultad, datos, cancellationToken);
+                if (errorAbsorcion is not null) return BadRequest(new ProblemDetails { Title = errorAbsorcion, Status = 400 });
+                break;
+            case "evaluacion-aprendizajes":
+                await GuardarEvaluacionesAsync(id, datos, cancellationToken);
+                break;
+            case "matriz-congruencia":
+                var errorMatriz = await GuardarMatrizCongruenciaAsync(id, datos, cancellationToken);
+                if (errorMatriz is not null) return BadRequest(new ProblemDetails { Title = errorMatriz, Status = 400 });
+                break;
+        }
+
+        await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return NoContent();
+    }
+
+    private static readonly string[] VistasPlan =
+    [
+        "generalidades-carrera", "fundamentacion", "justificacion", "objetivos-carrera",
+        "perfil-ingreso", "perfil-profesional", "estructura-curricular", "programas-asignatura",
+        "materiales", "practicas", "orientaciones", "evaluacion-aprendizajes",
+        "permanencia", "tematica-ley", "plan-absorcion", "programacion-actividades",
+        "matriz-congruencia"
+    ];
+
+    private async Task GuardarObjetivosCarreraAsync(
+        int idPlan,
+        Dictionary<string, JsonElement> datos,
+        CancellationToken cancellationToken)
+    {
+        var objetivoGeneral = ObtenerTexto(datos, "objetivoGeneral")?.Trim();
+        var objetivosEspecificos = datos.TryGetValue("objetivosEspecificos", out var elemento)
+            && elemento.ValueKind == JsonValueKind.Array
+                ? elemento.EnumerateArray()
+                    .Where(item => item.ValueKind == JsonValueKind.String)
+                    .Select(item => item.GetString()?.Trim())
+                    .Where(item => !string.IsNullOrWhiteSpace(item))
+                    .Select(item => item!)
+                    .ToArray()
+                : [];
+
+        if (string.IsNullOrWhiteSpace(objetivoGeneral))
+        {
+            throw new InvalidOperationException("El objetivo general no puede estar vacío.");
+        }
+
+        var actuales = await db.ObjetivosCarrera
+            .Where(item => item.IdPlan == idPlan)
+            .ToListAsync(cancellationToken);
+        var generalActual = actuales.FirstOrDefault(item => item.TipoObjetivo == TipoObjetivo.General);
+        if (generalActual is null)
+        {
+            db.ObjetivosCarrera.Add(new ObjetivoCarrera
+            {
+                IdPlan = idPlan,
+                TipoObjetivo = TipoObjetivo.General,
+                DescripcionObjetivo = objetivoGeneral
+            });
+        }
+        else
+        {
+            generalActual.DescripcionObjetivo = objetivoGeneral;
+        }
+
+        var especificosActuales = actuales
+            .Where(item => item.TipoObjetivo == TipoObjetivo.Especifico)
+            .ToList();
+
+        for (var i = 0; i < objetivosEspecificos.Length; i++)
+        {
+            if (i < especificosActuales.Count)
+            {
+                especificosActuales[i].DescripcionObjetivo = objetivosEspecificos[i];
+            }
+            else
+            {
+                db.ObjetivosCarrera.Add(new ObjetivoCarrera
+                {
+                    IdPlan = idPlan,
+                    TipoObjetivo = TipoObjetivo.Especifico,
+                    DescripcionObjetivo = objetivosEspecificos[i]
+                });
+            }
+        }
+
+        if (especificosActuales.Count > objetivosEspecificos.Length)
+        {
+            var sobrantes = especificosActuales.Skip(objetivosEspecificos.Length).ToArray();
+            var idsSobrantes = sobrantes.Select(item => item.IdObjetivoCarrera).ToArray();
+            var matricesSobrantes = await db.MatricesCongruencia
+                .Where(item => idsSobrantes.Contains(item.IdObjetivoCarrera))
+                .ToListAsync(cancellationToken);
+            if (matricesSobrantes.Count > 0)
+            {
+                var idsMatrices = matricesSobrantes.Select(item => item.IdMatrizCongruencia).ToArray();
+                var relaciones = await db.MatricesCongruenciaAsignatura
+                    .Where(item => idsMatrices.Contains(item.IdMatrizCongruencia))
+                    .ToListAsync(cancellationToken);
+                db.MatricesCongruenciaAsignatura.RemoveRange(relaciones);
+                db.MatricesCongruencia.RemoveRange(matricesSobrantes);
+            }
+            db.ObjetivosCarrera.RemoveRange(sobrantes);
+        }
+    }
+
+    private async Task GuardarPerfilesAsync(
+        int idPlan,
+        Dictionary<string, JsonElement> datos,
+        string clave,
+        bool ingreso,
+        CancellationToken cancellationToken)
+    {
+        var perfiles = ObtenerArreglo(datos, clave)
+            .Select(item => new
+            {
+                Nombre = ObtenerTexto(item, "titulo"),
+                Descripcion = ObtenerTexto(item, "descripcion") ?? string.Empty
+            })
+            .ToArray();
+        // Ingreso y egreso comparten el mismo perfil curricular: solo se reemplazan
+        // los registros de la sección que se está guardando.
+        var existentes = await db.PerfilesCurriculares
+            .Where(item => item.IdPlan == idPlan)
+            .OrderBy(item => item.IdPerfilCurricular)
+            .ToListAsync(cancellationToken);
+        var idsPerfiles = existentes.Select(perfil => perfil.IdPerfilCurricular).ToArray();
+        if (ingreso)
+        {
+            db.PerfilesIngreso.RemoveRange(await db.PerfilesIngreso
+                .Where(item => idsPerfiles.Contains(item.IdPerfilCurricular))
+                .ToListAsync(cancellationToken));
+        }
+        else
+        {
+            db.PerfilesEgreso.RemoveRange(await db.PerfilesEgreso
+                .Where(item => idsPerfiles.Contains(item.IdPerfilCurricular))
+                .ToListAsync(cancellationToken));
+        }
+
+        if (perfiles.Length == 0) return;
+        var perfilCurricular = existentes.FirstOrDefault();
+        if (perfilCurricular is null)
+        {
+            perfilCurricular = new PerfilCurricular { IdPlan = idPlan };
+            db.PerfilesCurriculares.Add(perfilCurricular);
+        }
+
+        foreach (var item in perfiles)
+        {
+            if (ingreso)
+            {
+                db.PerfilesIngreso.Add(new PerfilIngreso
+                {
+                    PerfilCurricular = perfilCurricular,
+                    Nombre = item.Nombre,
+                    Descripcion = item.Descripcion
+                });
+            }
+            else
+            {
+                db.PerfilesEgreso.Add(new PerfilEgreso
+                {
+                    PerfilCurricular = perfilCurricular,
+                    Nombre = item.Nombre,
+                    Descripcion = item.Descripcion
+                });
+            }
+        }
+    }
+
+    private async Task GuardarMaterialesAsync(
+        int idPlan,
+        Dictionary<string, JsonElement> datos,
+        CancellationToken cancellationToken)
+    {
+        var existentes = await db.MaterialesDidacticos
+            .Where(item => item.IdPlan == idPlan)
+            .ToListAsync(cancellationToken);
+        db.MaterialesDidacticos.RemoveRange(existentes);
+
+        foreach (var item in ObtenerArreglo(datos, "materiales"))
+        {
+            db.MaterialesDidacticos.Add(new MaterialDidactico
+            {
+                IdPlan = idPlan,
+                Nombre = ObtenerTexto(item, "titulo"),
+                Descripcion = ObtenerTexto(item, "descripcion"),
+                Imagen = ObtenerTexto(item, "imagen")
+            });
+        }
+    }
+
+    private async Task GuardarOrientacionesAsync(
+        int idPlan,
+        Dictionary<string, JsonElement> datos,
+        CancellationToken cancellationToken)
+    {
+        var existentes = await db.OrientacionesMetodologicas
+            .Where(item => item.IdPlan == idPlan)
+            .ToListAsync(cancellationToken);
+        db.OrientacionesMetodologicas.RemoveRange(existentes);
+        foreach (var item in ObtenerArreglo(datos, "orientaciones"))
+        {
+            db.OrientacionesMetodologicas.Add(new OrientacionMetodologica
+            {
+                IdPlan = idPlan,
+                Nombre = ObtenerTexto(item, "titulo"),
+                Descripcion = ObtenerTexto(item, "descripcion")
+            });
+        }
+    }
+
+    private async Task GuardarEvaluacionesAsync(
+        int idPlan,
+        Dictionary<string, JsonElement> datos,
+        CancellationToken cancellationToken)
+    {
+        var existentes = await db.EvaluacionesAprendizaje
+            .Where(item => item.IdPlan == idPlan)
+            .ToListAsync(cancellationToken);
+        db.EvaluacionesAprendizaje.RemoveRange(existentes);
+        foreach (var item in ObtenerArreglo(datos, "evaluacionAprendizajes"))
+        {
+            db.EvaluacionesAprendizaje.Add(new EvaluacionAprendizaje
+            {
+                IdPlan = idPlan,
+                Nombre = ObtenerTexto(item, "titulo"),
+                Descripcion = ObtenerTexto(item, "descripcion")
+            });
+        }
+    }
+
+    private async Task GuardarRequisitosAsync(
+        int idPlan,
+        Dictionary<string, JsonElement> datos,
+        CancellationToken cancellationToken)
+    {
+        var existentes = await db.RequisitosPermanenciaGraduacion
+            .Where(item => item.IdPlan == idPlan)
+            .ToListAsync(cancellationToken);
+        db.RequisitosPermanenciaGraduacion.RemoveRange(existentes);
+        foreach (var item in ObtenerArreglo(datos, "requisitos"))
+        {
+            db.RequisitosPermanenciaGraduacion.Add(new RequisitoPermanenciaGraduacion
+            {
+                IdPlan = idPlan,
+                Nombre = ObtenerTexto(item, "titulo"),
+                Descripcion = ObtenerTexto(item, "descripcion")
+            });
+        }
+    }
+
+    private async Task<string?> GuardarTematicaLeyAsync(
+        int idPlan,
+        Dictionary<string, JsonElement> datos,
+        CancellationToken cancellationToken)
+    {
+        var asignaturasPlan = await db.PlanesAsignaturas
+            .Where(item => item.IdPlan == idPlan)
+            .Select(item => item.IdAsignatura)
+            .ToArrayAsync(cancellationToken);
+        var bloques = ObtenerArreglo(datos, "tematicaLey").Select(item => new
+        {
+            Nombre = ObtenerTexto(item, "tematica"),
+            Legislacion = ObtenerTexto(item, "legislacion"),
+            Estrategias = ObtenerTexto(item, "estrategias"),
+            Asignaturas = ObtenerArreglo(item, "asignaturasSeleccionadas")
+                .Select(asignatura => asignatura.ValueKind == JsonValueKind.Number
+                    ? asignatura.GetInt32()
+                    : int.TryParse(asignatura.GetString(), out var idAsignatura) ? idAsignatura : 0)
+                .Where(idAsignatura => idAsignatura > 0)
+                .Distinct()
+                .ToArray()
+        }).ToArray();
+        if (bloques.SelectMany(item => item.Asignaturas).Except(asignaturasPlan).Any())
+            return "Las temáticas solo pueden vincularse con asignaturas agregadas a este plan.";
+
+        var existentes = await db.TematicasLey
+            .Where(item => item.IdPlan == idPlan)
+            .ToListAsync(cancellationToken);
+        db.TematicasLey.RemoveRange(existentes);
+        foreach (var bloque in bloques)
+        {
+            IEnumerable<int?> asignaturas = bloque.Asignaturas.Length == 0
+                ? new int?[] { null }
+                : bloque.Asignaturas.Select(idAsignatura => (int?)idAsignatura);
+            foreach (var idAsignatura in asignaturas)
+            {
+                db.TematicasLey.Add(new TematicaLey
+                {
+                    IdPlan = idPlan,
+                    IdAsignatura = idAsignatura,
+                    Nombre = bloque.Nombre,
+                    Legislacion = bloque.Legislacion,
+                    OtrasEstrategias = bloque.Estrategias
+                });
+            }
+        }
+        return null;
+    }
+
+    private async Task<string?> GuardarPlanAbsorcionAsync(
+        int idPlan,
+        int idFacultad,
+        Dictionary<string, JsonElement> datos,
+        CancellationToken cancellationToken)
+    {
+        var pares = ObtenerArreglo(datos, "pares").Select(item => new
+        {
+            Absorbe = ObtenerEntero(item, "absorbe"),
+            Absorbida = ObtenerEntero(item, "absorbida")
+        }).ToArray();
+        if (pares.Any(item => item.Absorbe is null || item.Absorbida is null || item.Absorbe == item.Absorbida))
+            return "Cada par de absorción debe contener dos asignaturas válidas y distintas.";
+        if (pares.Select(item => item.Absorbe).Distinct().Count() != pares.Length
+            || pares.Select(item => item.Absorbida).Distinct().Count() != pares.Length)
+            return "Una asignatura no puede repetirse en la misma columna de pares de absorción.";
+        var idsAsignaturasPlan = await db.PlanesAsignaturas
+            .Where(item => item.IdPlan == idPlan)
+            .Select(item => item.IdAsignatura)
+            .ToArrayAsync(cancellationToken);
+        if (pares.Any(item => !idsAsignaturasPlan.Contains(item.Absorbe!.Value)))
+            return "La asignatura que absorbe debe pertenecer al plan actual.";
+        var idsNecesarios = pares.Select(item => item.Absorbida!.Value).Distinct().ToArray();
+        if (idsNecesarios.Length > 0
+            && await db.AsignaturasCarrera
+                .Where(item => idsNecesarios.Contains(item.IdAsignatura)
+                    && item.Carrera.IdFacultad == idFacultad
+                    && item.Asignatura.EstadoAsignatura == EstadoAsignatura.Activo)
+                .Select(item => item.IdAsignatura)
+                .Distinct()
+                .CountAsync(cancellationToken) != idsNecesarios.Length)
+            return "Una o más asignaturas equivalentes no existen.";
+
+        var existentes = await db.PlanesAbsorcion
+            .Where(item => item.IdPlan == idPlan)
+            .ToListAsync(cancellationToken);
+        db.PlanesAbsorcion.RemoveRange(existentes);
+        foreach (var par in pares)
+        {
+            db.PlanesAbsorcion.Add(new PlanAbsorcion
+            {
+                IdPlan = idPlan,
+                IdAsignatura = par.Absorbe!.Value,
+                IdAsignaturaEquivalente = par.Absorbida!.Value
+            });
+        }
+        return null;
+    }
+
+    private async Task<string?> GuardarMatrizCongruenciaAsync(
+        int idPlan,
+        Dictionary<string, JsonElement> datos,
+        CancellationToken cancellationToken)
+    {
+        var matrices = ObtenerArreglo(datos, "matrizCongruencia").Select(item => new
+        {
+            IdObjetivo = ObtenerEntero(item, "idObjetivoCarrera"),
+            Competencia = ObtenerTexto(item, "competencia") ?? string.Empty,
+            Asignaturas = ObtenerArreglo(item, "asignaturasSeleccionadas")
+                .Select(asignatura => asignatura.ValueKind == JsonValueKind.Number
+                    ? asignatura.GetInt32().ToString(CultureInfo.InvariantCulture)
+                    : asignatura.GetString()?.Trim() ?? string.Empty)
+                .Where(codigo => !string.IsNullOrWhiteSpace(codigo))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray()
+        }).ToArray();
+
+        var objetivos = await db.ObjetivosCarrera
+            .Where(item => item.IdPlan == idPlan && item.TipoObjetivo == TipoObjetivo.Especifico)
+            .Select(item => item.IdObjetivoCarrera)
+            .ToArrayAsync(cancellationToken);
+        if (matrices.Any(item => item.IdObjetivo is null || !objetivos.Contains(item.IdObjetivo.Value)))
+            return "La matriz solo puede vincularse con objetivos específicos de este plan.";
+
+        var asignaturas = await db.PlanesAsignaturas.AsNoTracking()
+            .Include(item => item.Asignatura)
+            .Where(item => item.IdPlan == idPlan)
+            .Select(item => new { item.IdAsignatura, item.Asignatura.CodigoAsignatura })
+            .ToListAsync(cancellationToken);
+        var referencias = matrices.SelectMany(item => item.Asignaturas).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        var idsPorCodigo = asignaturas.ToDictionary(item => item.CodigoAsignatura, item => item.IdAsignatura, StringComparer.OrdinalIgnoreCase);
+        if (referencias.Any(referencia =>
+                !int.TryParse(referencia, out var idAsignatura)
+                    ? !idsPorCodigo.ContainsKey(referencia)
+                    : !asignaturas.Any(item => item.IdAsignatura == idAsignatura)))
+            return "La matriz solo puede vincular asignaturas agregadas a este plan.";
+
+        var existentes = await db.MatricesCongruencia
+            .Where(item => item.IdPlan == idPlan)
+            .ToListAsync(cancellationToken);
+        var idsMatrices = existentes.Select(item => item.IdMatrizCongruencia).ToArray();
+        var relaciones = await db.MatricesCongruenciaAsignatura
+            .Where(item => idsMatrices.Contains(item.IdMatrizCongruencia))
+            .ToListAsync(cancellationToken);
+        db.MatricesCongruenciaAsignatura.RemoveRange(relaciones);
+        db.MatricesCongruencia.RemoveRange(existentes);
+        foreach (var item in matrices)
+        {
+            var matriz = new MatrizCongruencia
+            {
+                IdPlan = idPlan,
+                IdObjetivoCarrera = item.IdObjetivo!.Value,
+                CompetenciaDiagnostico = item.Competencia
+            };
+            foreach (var referencia in item.Asignaturas)
+            {
+                var idAsignatura = int.TryParse(referencia, out var parsedId)
+                    ? parsedId
+                    : idsPorCodigo[referencia];
+                matriz.Asignaturas.Add(new MatrizCongruenciaAsignatura { IdAsignatura = idAsignatura });
+            }
+            db.MatricesCongruencia.Add(matriz);
+        }
+        return null;
+    }
+
+    private async Task<string?> GuardarActividadesAsync(
+        int idPlan,
+        Dictionary<string, JsonElement> datos,
+        CancellationToken cancellationToken)
+    {
+        var areas = new List<ActividadesArea>();
+        foreach (var itemArea in ObtenerArreglo(datos, "programacionActividades"))
+        {
+            var area = new ActividadesArea
+            {
+                IdPlan = idPlan,
+                NombreArea = ObtenerTexto(itemArea, "nombreArea")
+            };
+            var actividades = ObtenerArreglo(itemArea, "actividades").ToArray();
+            for (var index = 0; index < actividades.Length; index++)
+            {
+                var actividad = actividades[index];
+                var inicio = ObtenerTexto(actividad, "fechaInicio");
+                var fin = ObtenerTexto(actividad, "fechaFin");
+                if (!DateTime.TryParseExact(inicio, "yyyy-MM", CultureInfo.InvariantCulture, DateTimeStyles.None, out var fechaInicio)
+                    || !DateTime.TryParseExact(fin, "yyyy-MM", CultureInfo.InvariantCulture, DateTimeStyles.None, out var fechaFin))
+                    return "Cada actividad debe tener un mes de inicio y finalización válidos.";
+                var responsable = ObtenerTexto(actividad, "responsable");
+                if (string.IsNullOrWhiteSpace(responsable))
+                    return "Cada actividad debe indicar un responsable de implementación.";
+                if (fechaFin < fechaInicio)
+                    return "La fecha de finalización no puede ser anterior a la fecha de inicio.";
+                area.Actividades.Add(new Actividad
+                {
+                    NumeroActividad = (index + 1).ToString(CultureInfo.InvariantCulture),
+                    NombreActividad = ObtenerTexto(actividad, "actividad"),
+                    FechaInicio = fechaInicio,
+                    FechaFin = fechaFin,
+                    ResponsableImplementacion = responsable,
+                    Observacion = ObtenerTexto(actividad, "observaciones")
+                });
+            }
+            areas.Add(area);
+        }
+
+        var existentes = await db.ActividadesAreas
+            .Include(item => item.Actividades)
+            .Where(item => item.IdPlan == idPlan)
+            .ToListAsync(cancellationToken);
+        db.Actividades.RemoveRange(existentes.SelectMany(item => item.Actividades));
+        db.ActividadesAreas.RemoveRange(existentes);
+        db.ActividadesAreas.AddRange(areas);
+        return null;
+    }
+
+    private static IReadOnlyList<JsonElement> ObtenerArreglo(
+        Dictionary<string, JsonElement> datos,
+        string clave) =>
+        datos.TryGetValue(clave, out var elemento) && elemento.ValueKind == JsonValueKind.Array
+            ? elemento.EnumerateArray().ToArray()
+            : [];
+
+    private static IReadOnlyList<JsonElement> ObtenerArreglo(JsonElement objeto, string clave) =>
+        objeto.ValueKind == JsonValueKind.Object
+        && objeto.TryGetProperty(clave, out var elemento)
+        && elemento.ValueKind == JsonValueKind.Array
+            ? elemento.EnumerateArray().ToArray()
+            : [];
+
+    private static string? ObtenerTexto(JsonElement objeto, string clave) =>
+        objeto.ValueKind == JsonValueKind.Object
+        && objeto.TryGetProperty(clave, out var elemento)
+        && elemento.ValueKind == JsonValueKind.String
+            ? elemento.GetString()
+            : null;
+
+    private static int? ObtenerEntero(JsonElement objeto, string clave) =>
+        objeto.ValueKind == JsonValueKind.Object
+        && objeto.TryGetProperty(clave, out var elemento)
+        && elemento.ValueKind == JsonValueKind.Number
+        && elemento.TryGetInt32(out var valor)
+            ? valor
+            : null;
+
+    private async Task<Usuario?> ObtenerUsuarioActualAsync(CancellationToken cancellationToken)
+    {
+        if (!int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var idUsuario))
+            return null;
+        return await db.Usuarios.AsNoTracking()
+            .Include(usuario => usuario.Rol)
+            .FirstOrDefaultAsync(usuario =>
+                usuario.IdUsuario == idUsuario
+                && usuario.EstadoCuenta == EstadoCuenta.Activo,
+                cancellationToken);
+    }
+
+    private async Task<bool> PuedeAccederAsync(
+        Usuario actor,
+        PlanEstudio plan,
+        CancellationToken cancellationToken)
+    {
+        if (EsSuper(actor.Rol.NombreRol)) return true;
+        if (EsAdministrador(actor.Rol.NombreRol))
+            return actor.IdFacultad == plan.Carrera.IdFacultad;
+        return EsUsuarioEstandar(actor.Rol.NombreRol)
+            && await db.UsuariosParticipantesPlan.AnyAsync(relacion =>
+                relacion.IdPlan == plan.IdPlan
+                && relacion.IdUsuario == actor.IdUsuario,
+                cancellationToken);
+    }
+
+    private static bool EsSuper(string nombreRol) =>
+        string.Equals(nombreRol, "SUPER_USUARIO", StringComparison.OrdinalIgnoreCase);
+    private static bool EsAdministrador(string nombreRol) =>
+        string.Equals(nombreRol, "ADMINISTRADOR", StringComparison.OrdinalIgnoreCase);
+    private static bool EsUsuarioEstandar(string nombreRol) =>
+        string.Equals(nombreRol, "USUARIO", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(nombreRol, "USUARIO_ESTANDAR", StringComparison.OrdinalIgnoreCase);
+
+    private static string? ObtenerTexto(
+        Dictionary<string, JsonElement> datos,
+        string clave,
+        string? valorPredeterminado = null)
+    {
+        if (!datos.TryGetValue(clave, out var elemento))
+            return valorPredeterminado;
+        return elemento.ValueKind == JsonValueKind.String ? elemento.GetString() : valorPredeterminado;
+    }
+
+    private static ModalidadPlanEstudio ObtenerModalidad(
+        Dictionary<string, JsonElement> datos,
+        string clave,
+        ModalidadPlanEstudio actual)
+    {
+        var valor = ObtenerTexto(datos, clave);
+        return valor?.Trim().ToLowerInvariant() switch
+        {
+            "presencial" => ModalidadPlanEstudio.Presencial,
+            "semipresencial" => ModalidadPlanEstudio.Semipresencial,
+            "nopresencial" => ModalidadPlanEstudio.NoPresencial,
+            _ => actual
+        };
     }
 
     private async Task<BadRequestObjectResult?> ValidarCarreraAsync(
@@ -407,12 +1248,13 @@ public sealed class PlanesEstudioController(GestionCurricularDbContext db) : Con
         {
             "presencial" => ModalidadPlanEstudio.Presencial,
             "semipresencial" => ModalidadPlanEstudio.Semipresencial,
-            "virtual" => ModalidadPlanEstudio.Virtual,
+            "nopresencial" => ModalidadPlanEstudio.NoPresencial,
             _ => throw new InvalidOperationException(
                 $"Modalidad de plan no soportada: {request.Modalidad}.")
         };
         plan.CicloInicio = request.CicloInicio.Trim();
         plan.CicloFin = request.CicloFin.Trim();
+        plan.DuracionSemanas = request.DuracionSemanas?.Trim();
         plan.FechaAprobacion = request.FechaAprobacion;
         if (request.EstadoPlan is not null)
         {
@@ -440,6 +1282,7 @@ public sealed class PlanesEstudioController(GestionCurricularDbContext db) : Con
         plan.IngresosEquivalenciasExtranjero = request.IngresosEquivalenciasExtranjero;
         plan.EquivalenciaCreditosUvs = request.EquivalenciaCreditosUvs;
         plan.PoliticasAbsorcion = request.PoliticasAbsorcion;
+        plan.JustificacionAbsorcion = request.JustificacionAbsorcion;
         plan.ServicioSocialPracticasProfesionales = request.ServicioSocialPracticasProfesionales;
         plan.OrientacionMetodologicaTexto = request.OrientacionMetodologica;
     }
@@ -453,7 +1296,7 @@ public sealed class PlanesEstudioController(GestionCurricularDbContext db) : Con
             {
                 ModalidadPlanEstudio.Presencial => "presencial",
                 ModalidadPlanEstudio.Semipresencial => "semipresencial",
-                ModalidadPlanEstudio.Virtual => "virtual",
+                ModalidadPlanEstudio.NoPresencial => "nopresencial",
                 _ => throw new InvalidOperationException(
                     $"Modalidad de plan no soportada: {plan.Modalidad}.")
             },
@@ -484,7 +1327,13 @@ public sealed class PlanesEstudioController(GestionCurricularDbContext db) : Con
             plan.IngresosEquivalenciasExtranjero,
             plan.EquivalenciaCreditosUvs,
             plan.PoliticasAbsorcion,
+            plan.JustificacionAbsorcion,
             plan.ServicioSocialPracticasProfesionales,
-            plan.OrientacionMetodologicaTexto);
+            plan.OrientacionMetodologicaTexto,
+            plan.Carrera?.IdFacultad,
+            plan.Carrera?.Facultad?.NombreFacultad,
+            plan.Carrera?.Facultad?.IdSede,
+            plan.Carrera?.Facultad?.Sede?.NombreSede,
+            plan.DuracionSemanas);
 
 }

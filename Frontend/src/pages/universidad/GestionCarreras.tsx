@@ -22,6 +22,7 @@ import {
 export interface CarreraItem {
   id: string;
   idFacultad: string;
+  idSede: string;
   nombre: string;
   facultad: string;
   sede: string;
@@ -58,6 +59,7 @@ const convertirCarrera = (
   return {
     id: String(carrera.idCarrera),
     idFacultad: String(carrera.idFacultad),
+    idSede: String(facultadMatch?.idSede ?? carrera.idSede ?? ''),
     nombre: carrera.nombreCarrera,
     facultad: carrera.nombreFacultad ?? facultadMatch?.nombreFacultad ?? 'Facultad no disponible',
     sede: sedeCarrera || sedeFacultad || 'Sin sede',
@@ -127,7 +129,6 @@ export const GestionCarreras: React.FC = () => {
   // Estados del Modal de Edición
   const [carreraEditando, setCarreraEditando] = useState<CarreraItem | null>(null);
   const [editNombre, setEditNombre] = useState('');
-  const [editFacultad, setEditFacultad] = useState('');
 
   // Estado del Modal de Desactivación / Reactivación
   const [carreraEstadoModal, setCarreraEstadoModal] = useState<CarreraItem | null>(null);
@@ -136,14 +137,14 @@ export const GestionCarreras: React.FC = () => {
 
   const sedesDisponibles = useMemo(() => {
     return sedesActivas
-      .map((sede) => sede.nombreSede)
-      .sort((a, b) => a.localeCompare(b, 'es'));
+      .map((sede) => ({ id: String(sede.idSede), nombre: sede.nombreSede }))
+      .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es') || a.id.localeCompare(b.id));
   }, [sedesActivas]);
 
   const facultadesFiltradasPorSede = useMemo(() => {
     if (sedeFiltro === 'Todas') return facultadesActivas;
     return facultadesActivas.filter(
-      (facultad) => obtenerNombreSedeFacultad(facultad) === sedeFiltro,
+      (facultad) => String(facultad.idSede) === sedeFiltro,
     );
   }, [facultadesActivas, sedeFiltro]);
 
@@ -186,18 +187,17 @@ export const GestionCarreras: React.FC = () => {
   const abrirModalEditar = (carrera: CarreraItem) => {
     setCarreraEditando(carrera);
     setEditNombre(carrera.nombre);
-    setEditFacultad(carrera.idFacultad);
   };
 
   const handleGuardarEdicion = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!carreraEditando || !editNombre.trim() || !editFacultad) return;
+    if (!carreraEditando || !editNombre.trim()) return;
 
     setGuardando(true);
     setError('');
     try {
       await universidadApi.actualizarCarrera(Number(carreraEditando.id), {
-        idFacultad: Number(editFacultad),
+        idFacultad: Number(carreraEditando.idFacultad),
         nombreCarrera: editNombre.trim(),
       });
       await cargarDatos();
@@ -266,7 +266,7 @@ export const GestionCarreras: React.FC = () => {
     const filtradas = carreras.filter((item) => {
       const texto = busqueda.toLowerCase().trim();
       const coincideTexto = !texto || item.nombre.toLowerCase().includes(texto);
-      const coincideSede = sedeFiltro === 'Todas' || item.sede === sedeFiltro;
+      const coincideSede = sedeFiltro === 'Todas' || item.idSede === sedeFiltro;
       const coincideFacultad = facultadFiltro === 'Todas' || item.idFacultad === facultadFiltro;
       const coincideEstado = estadoFiltro === 'Todas' || item.estado === estadoFiltro;
 
@@ -388,8 +388,8 @@ export const GestionCarreras: React.FC = () => {
             >
               <option value="Todas">Todas las sedes</option>
               {sedesDisponibles.map((sede) => (
-                <option key={sede} value={sede}>
-                  {sede}
+                <option key={sede.id} value={sede.id}>
+                  {sede.nombre} (ID {sede.id})
                 </option>
               ))}
             </select>
@@ -405,7 +405,8 @@ export const GestionCarreras: React.FC = () => {
               <option value="Todas">Todas las facultades</option>
               {facultadesFiltradasPorSede.map((fac) => (
                 <option key={fac.idFacultad} value={String(fac.idFacultad)}>
-                  {fac.nombreFacultad}
+                  {fac.nombreFacultad} — {obtenerNombreSedeFacultad(fac)}
+                  {' '}(Sede ID {fac.idSede}, Facultad ID {fac.idFacultad})
                 </option>
               ))}
             </select>
@@ -475,7 +476,10 @@ export const GestionCarreras: React.FC = () => {
                         {item.nombre}
                       </span>
                     </td>
-                    <td className="py-4 px-4 text-gray-600">{item.facultad}</td>
+                    <td className="py-4 px-4 text-gray-600">
+                      {item.facultad} — {item.sede}
+                      {' '}(Sede ID {item.idSede}, Facultad ID {item.idFacultad})
+                    </td>
                     <td className="py-4 px-4">
                       {item.estado === 'Activa' ? (
                         <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700">
@@ -576,7 +580,8 @@ export const GestionCarreras: React.FC = () => {
                     <option value="" disabled>Selecciona una facultad</option>
                     {facultadesActivas.map((fac) => (
                       <option key={fac.idFacultad} value={String(fac.idFacultad)}>
-                        {fac.nombreFacultad}
+                        {fac.nombreFacultad} — {obtenerNombreSedeFacultad(fac)}
+                        {' '}(Sede ID {fac.idSede}, Facultad ID {fac.idFacultad})
                       </option>
                     ))}
                   </select>
@@ -612,7 +617,7 @@ export const GestionCarreras: React.FC = () => {
               <div>
                 <h3 className="text-base font-bold text-gray-900">Editar Carrera</h3>
                 <p className="text-xs text-gray-500">
-                  Actualiza el nombre o la facultad a la que pertenece la carrera.
+                  Actualiza el nombre. La carrera conserva su facultad de origen.
                 </p>
               </div>
               <button
@@ -640,23 +645,11 @@ export const GestionCarreras: React.FC = () => {
               </div>
 
               <div className="space-y-1.5">
-                <label className="block text-xs font-bold text-gray-700">
-                  Facultad de adscripción <span className="text-red-500">*</span>
-                </label>
-                <div className="relative">
-                  <Building2 className="absolute left-3.5 top-3.5 w-4 h-4 text-gray-400" />
-                  <select
-                    value={editFacultad}
-                    onChange={(e) => setEditFacultad(e.target.value)}
-                    className="w-full bg-white border border-gray-200 focus:border-[#050758] rounded-xl pl-10 pr-4 py-3 text-xs text-gray-800 font-medium focus:outline-none transition cursor-pointer"
-                  >
-                    {facultadesActivas.map((fac) => (
-                      <option key={fac.idFacultad} value={String(fac.idFacultad)}>
-                        {fac.nombreFacultad}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                <label className="block text-xs font-bold text-gray-700">Facultad de origen</label>
+                <p className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 text-xs text-gray-600">
+                  {carreraEditando.facultad} — {carreraEditando.sede}
+                  {' '}(Sede ID {carreraEditando.idSede}, Facultad ID {carreraEditando.idFacultad})
+                </p>
               </div>
 
               <div className="flex items-center justify-end gap-3 pt-4 border-t border-gray-100">

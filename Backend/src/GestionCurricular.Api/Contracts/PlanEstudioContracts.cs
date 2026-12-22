@@ -2,12 +2,19 @@ using System.ComponentModel.DataAnnotations;
 
 namespace GestionCurricular.Api.Contracts;
 
+public sealed class EstadoPlanRequest
+{
+    [Required]
+    [RegularExpression("^(borrador|en_revision|aprobado|desactivado)$")]
+    public string Estado { get; set; } = null!;
+}
+
 public sealed class PlanEstudioRequest
 {
     [Required, Range(1, int.MaxValue)]
     public int IdCarrera { get; set; }
 
-    [Required, RegularExpression("^(presencial|semipresencial|virtual)$")]
+    [Required, RegularExpression("^(presencial|nopresencial|semipresencial)$")]
     public string Modalidad { get; set; } = null!;
 
     [Required, StringLength(20)]
@@ -15,6 +22,9 @@ public sealed class PlanEstudioRequest
 
     [Required, StringLength(20)]
     public string CicloFin { get; set; } = null!;
+
+    [StringLength(50)]
+    public string? DuracionSemanas { get; set; }
 
     public DateTime? FechaAprobacion { get; set; }
 
@@ -34,6 +44,7 @@ public sealed class PlanEstudioRequest
     public string? IngresosEquivalenciasExtranjero { get; set; }
     public string? EquivalenciaCreditosUvs { get; set; }
     public string? PoliticasAbsorcion { get; set; }
+    public string? JustificacionAbsorcion { get; set; }
     public string? ServicioSocialPracticasProfesionales { get; set; }
     public string? OrientacionMetodologica { get; set; }
 }
@@ -60,5 +71,11 @@ public sealed record PlanEstudioResponse(
     string? IngresosEquivalenciasExtranjero,
     string? EquivalenciaCreditosUvs,
     string? PoliticasAbsorcion,
+    string? JustificacionAbsorcion,
     string? ServicioSocialPracticasProfesionales,
-    string? OrientacionMetodologica);
+    string? OrientacionMetodologica,
+    int? IdFacultad = null,
+    string? NombreFacultad = null,
+    int? IdSede = null,
+    string? NombreSede = null,
+    string? DuracionSemanas = null);

@@ -19,7 +19,6 @@ public class GestionCurricularDbContext : DbContext
     public DbSet<Carrera> Carreras => Set<Carrera>();
     public DbSet<Usuario> Usuarios => Set<Usuario>();
     public DbSet<TokenAutenticacion> TokensAutenticacion => Set<TokenAutenticacion>();
-    public DbSet<RestauracionJerarquia> RestauracionesJerarquia => Set<RestauracionJerarquia>();
     public DbSet<RegistroCambio> RegistrosCambios => Set<RegistroCambio>();
     public DbSet<PlanEstudio> PlanesEstudio => Set<PlanEstudio>();
     public DbSet<UsuarioParticipantePlan> UsuariosParticipantesPlan => Set<UsuarioParticipantePlan>();
@@ -65,8 +64,12 @@ public class GestionCurricularDbContext : DbContext
         modelBuilder.Entity<TokenAutenticacion>()
             .HasIndex(entity => entity.Token)
             .IsUnique();
-        modelBuilder.Entity<RestauracionJerarquia>()
-            .HasIndex(entity => new { entity.TipoRaiz, entity.IdRaiz });
+        modelBuilder.Entity<Facultad>()
+            .HasIndex(entity => new { entity.IdSede, entity.NombreFacultad })
+            .IsUnique();
+        modelBuilder.Entity<Carrera>()
+            .HasIndex(entity => new { entity.IdFacultad, entity.NombreCarrera })
+            .IsUnique();
         modelBuilder.Entity<PlanAsignatura>()
             .HasIndex(entity => new { entity.IdPlan, entity.IdAsignatura })
             .IsUnique();
@@ -296,6 +299,11 @@ public class GestionCurricularDbContext : DbContext
             .WithMany(entity => entity.TematicasLey)
             .HasForeignKey(entity => entity.IdAsignatura)
             .OnDelete(DeleteBehavior.Restrict);
+        modelBuilder.Entity<TematicaLey>()
+            .HasOne(entity => entity.PlanEstudio)
+            .WithMany(entity => entity.TematicasLey)
+            .HasForeignKey(entity => entity.IdPlan)
+            .OnDelete(DeleteBehavior.Restrict);
         modelBuilder.Entity<ReferenciaBibliograficaAsignatura>()
             .HasOne(entity => entity.Asignatura)
             .WithMany(entity => entity.ReferenciasBibliograficas)
@@ -446,7 +454,7 @@ public class GestionCurricularDbContext : DbContext
     {
         ModalidadPlanEstudio.Presencial => "presencial",
         ModalidadPlanEstudio.Semipresencial => "semipresencial",
-        ModalidadPlanEstudio.Virtual => "virtual",
+        ModalidadPlanEstudio.NoPresencial => "nopresencial",
         _ => throw new InvalidOperationException($"Modalidad de plan no soportada: {value}.")
     };
 
@@ -454,7 +462,7 @@ public class GestionCurricularDbContext : DbContext
     {
         "presencial" => ModalidadPlanEstudio.Presencial,
         "semipresencial" => ModalidadPlanEstudio.Semipresencial,
-        "virtual" => ModalidadPlanEstudio.Virtual,
+        "nopresencial" => ModalidadPlanEstudio.NoPresencial,
         _ => throw new InvalidOperationException($"Modalidad de plan almacenada no soportada: {value}.")
     };
 

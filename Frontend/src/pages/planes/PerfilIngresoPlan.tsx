@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, CheckCircle2, Save, BookOpen, Plus, Trash2 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { ModalReferencia } from '../../components/modals/ModalReferencia';
 import { ModalAlertaSalida } from '../../components/modals/ModalAlertaSalida';
+import { planesApi } from '../../services/planesApi';
 
 interface ItemPerfil {
   id: string;
@@ -25,6 +26,20 @@ export const PerfilIngresoPlan: React.FC = () => {
   // Estados para el modal de confirmación de salida
   const [modalSalidaAbierto, setModalSalidaAbierto] = useState(false);
   const [rutaDestinoPendiente, setRutaDestinoPendiente] = useState<string | null>(null);
+  const [errorGuardado, setErrorGuardado] = useState('');
+
+  useEffect(() => {
+    const id = Number(planId);
+    if (!Number.isInteger(id) || id <= 0) return;
+    planesApi.obtenerDetalles(id).then((detalle) => {
+      const datos = detalle.perfilesCurriculares?.flatMap((perfil) => perfil.perfilesIngreso) ?? [];
+      if (datos.length) setItems(datos.map((item, index) => ({
+        id: String(index),
+        titulo: item.nombre ?? '',
+        descripcion: item.descripcion,
+      })));
+    }).catch((error: unknown) => setErrorGuardado(error instanceof Error ? error.message : 'No se pudo cargar el perfil de ingreso.'));
+  }, [planId]);
 
   if (!user) return null;
 
@@ -33,10 +48,18 @@ export const PerfilIngresoPlan: React.FC = () => {
     setModalSalidaAbierto(true);
   };
 
-  const handleGuardar = (e: React.FormEvent) => {
+  const handleGuardar = async (e: React.FormEvent) => {
     e.preventDefault();
-    setGuardadoExitoso(true);
-    setTimeout(() => setGuardadoExitoso(false), 4000);
+    try {
+      await planesApi.actualizarSeccion(Number(planId), 'perfil-ingreso', {
+        perfilesIngreso: items.map(({ titulo, descripcion }) => ({ titulo, descripcion })),
+      });
+      setErrorGuardado('');
+      setGuardadoExitoso(true);
+      setTimeout(() => setGuardadoExitoso(false), 4000);
+    } catch (error) {
+      setErrorGuardado(error instanceof Error ? error.message : 'No se pudo guardar el perfil de ingreso.');
+    }
   };
 
   const handleAgregarItem = () => {
@@ -169,7 +192,7 @@ export const PerfilIngresoPlan: React.FC = () => {
 
           <div className="pt-4 border-t border-gray-100 flex flex-col sm:flex-row items-center justify-between gap-4">
             <p className="text-xs text-gray-400">
-              {guardadoExitoso ? (
+              {errorGuardado ? errorGuardado : guardadoExitoso ? (
                 <span className="inline-flex items-center gap-1.5 text-[#2D5A1E] font-bold bg-[#8CB83C]/20 px-3 py-1.5 rounded-lg transition-all">
                   <CheckCircle2 className="w-4 h-4 text-[#4C8C23]" />
                   ¡Perfil guardado con éxito!

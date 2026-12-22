@@ -1,9 +1,10 @@
-import React, { useState, useRef } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, CheckCircle2, Save, BookOpen, Upload, Trash2, Eye, X } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { ModalReferencia } from '../../components/modals/ModalReferencia';
 import { ModalAlertaSalida } from '../../components/modals/ModalAlertaSalida';
+import { planesApi } from '../../services/planesApi';
 
 export const EstructuraCurricularPlan: React.FC = () => {
   const { planId } = useParams();
@@ -16,6 +17,7 @@ export const EstructuraCurricularPlan: React.FC = () => {
   // Estados de los campos de texto
   const [cicloExtraordinario, setCicloExtraordinario] = useState('');
   const [equivalenciasExtranjero, setEquivalenciasExtranjero] = useState('');
+  const [equivalenciaCreditosUvs, setEquivalenciaCreditosUvs] = useState('');
 
   // Estado de imagen / malla (Inicia en null, sin ninguna imagen previa)
   const [archivoMalla, setArchivoMalla] = useState<{ nombre: string; tamano: string; url: string } | null>(null);
@@ -31,6 +33,24 @@ export const EstructuraCurricularPlan: React.FC = () => {
   const [rutaDestinoPendiente, setRutaDestinoPendiente] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [errorGuardado, setErrorGuardado] = useState('');
+
+  useEffect(() => {
+    const id = Number(planId);
+    if (!Number.isInteger(id) || id <= 0) return;
+    planesApi.obtener(id).then((plan) => {
+      setCicloExtraordinario(plan.asignaturasCicloExtraordinario || '');
+      setEquivalenciasExtranjero(plan.ingresosEquivalenciasExtranjero || '');
+      setEquivalenciaCreditosUvs(plan.equivalenciaCreditosUvs || '');
+      if (plan.imagenPensum) {
+        setArchivoMalla({
+          nombre: 'Malla curricular',
+          tamano: '',
+          url: plan.imagenPensum,
+        });
+      }
+    }).catch((error: unknown) => setErrorGuardado(error instanceof Error ? error.message : 'No se pudo cargar la estructura curricular.'));
+  }, [planId]);
 
   if (!user) return null;
 
@@ -65,10 +85,21 @@ export const EstructuraCurricularPlan: React.FC = () => {
     }
   };
 
-  const handleGuardar = (e: React.FormEvent) => {
+  const handleGuardar = async (e: React.FormEvent) => {
     e.preventDefault();
-    setGuardadoExitoso(true);
-    setTimeout(() => setGuardadoExitoso(false), 4000);
+    try {
+      await planesApi.actualizarSeccion(Number(planId), 'estructura-curricular', {
+        asignaturasCicloExtraordinario: cicloExtraordinario,
+        ingresosEquivalenciasExtranjero: equivalenciasExtranjero,
+        equivalenciaCreditosUvs,
+        imagenPensum: archivoMalla?.url || null,
+      });
+      setErrorGuardado('');
+      setGuardadoExitoso(true);
+      setTimeout(() => setGuardadoExitoso(false), 4000);
+    } catch (error) {
+      setErrorGuardado(error instanceof Error ? error.message : 'No se pudo guardar la estructura curricular.');
+    }
   };
 
   return (
@@ -263,7 +294,7 @@ export const EstructuraCurricularPlan: React.FC = () => {
           {/* Pie de Formulario Común */}
           <div className="pt-4 border-t border-gray-100 flex flex-col sm:flex-row items-center justify-between gap-4">
             <p className="text-xs text-gray-400">
-              {guardadoExitoso ? (
+              {errorGuardado ? errorGuardado : guardadoExitoso ? (
                 <span className="inline-flex items-center gap-1.5 text-[#2D5A1E] font-bold bg-[#8CB83C]/20 px-3 py-1.5 rounded-lg transition-all">
                   <CheckCircle2 className="w-4 h-4 text-[#4C8C23]" />
                   ¡Cambios guardados con éxito!

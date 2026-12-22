@@ -1,15 +1,22 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, CheckCircle2, Save, BookOpen, Plus, Search } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { ModalReferencia } from '../../components/modals/ModalReferencia';
 import { ModalAlertaSalida } from '../../components/modals/ModalAlertaSalida';
+import { planesApi } from '../../services/planesApi';
 
+interface AsignaturaOpcion {
+  idAsignatura: number;
+  codigoAsignatura: string;
+  nombreAsignatura: string;
+}
 interface ParAbsorcion {
   id: string;
-  absorbe: string;
-  absorbida: string;
-  correspondencia: string;
+  absorbe: number;
+  absorbida: number;
+  nombreAbsorbe: string;
+  nombreAbsorbida: string;
 }
 
 export const PlanAbsorcionPlan: React.FC = () => {
@@ -30,13 +37,11 @@ export const PlanAbsorcionPlan: React.FC = () => {
   const [filtroAbsorbe, setFiltroAbsorbe] = useState('');
   const [filtroAbsorbida, setFiltroAbsorbida] = useState('');
   const [mostrarTodasFacultad, setMostrarTodasFacultad] = useState(false);
+  const [asignaturasPlan, setAsignaturasPlan] = useState<AsignaturaOpcion[]>([]);
+  const [asignaturasFacultad, setAsignaturasFacultad] = useState<AsignaturaOpcion[]>([]);
 
   // Listado de pares registrados
-  const [pares, setPares] = useState<ParAbsorcion[]>([
-    { id: '1', absorbe: 'PRG101 · Programación I', absorbida: 'PRG100 · Introducción a la Programación (2022)', correspondencia: '90% · 4 UV' },
-    { id: '2', absorbe: 'ALG101 · Álgebra Lineal', absorbida: 'MAT100 · Álgebra y Matrices (2022)', correspondencia: '85% · 4 UV' },
-    { id: '3', absorbe: 'BDD203 · Bases de Datos', absorbida: 'BDD200 · Diseño de Bases de Datos (2022)', correspondencia: '90% · 4 UV' },
-  ]);
+  const [pares, setPares] = useState<ParAbsorcion[]>([]);
 
   const [guardadoExitoso, setGuardadoExitoso] = useState(false);
   const [modalReferenciarAbierto, setModalReferenciarAbierto] = useState(false);
@@ -44,6 +49,26 @@ export const PlanAbsorcionPlan: React.FC = () => {
   // Estados para el modal de confirmación de salida
   const [modalSalidaAbierto, setModalSalidaAbierto] = useState(false);
   const [rutaDestinoPendiente, setRutaDestinoPendiente] = useState<string | null>(null);
+  const [errorGuardado, setErrorGuardado] = useState('');
+
+  useEffect(() => {
+    const id = Number(planId);
+    if (!Number.isInteger(id) || id <= 0) return;
+    planesApi.obtenerDetalles(id).then((detalle) => {
+      setPoliticas(detalle.plan.politicasAbsorcion ?? '');
+      setJustificacion(detalle.plan.justificacionAbsorcion ?? '');
+      const catalogo = detalle.asignaturasFacultad ?? [];
+      setAsignaturasFacultad(catalogo);
+      setAsignaturasPlan(detalle.asignaturas ?? []);
+      setPares((detalle.planesAbsorcion ?? []).map((par, index) => ({
+        id: String(index),
+        absorbe: par.asignatura.idAsignatura,
+        absorbida: par.equivalente.idAsignaturaEquivalente,
+        nombreAbsorbe: par.asignatura.nombreAsignatura,
+        nombreAbsorbida: par.equivalente.nombreAsignatura,
+      })));
+    }).catch((error: unknown) => setErrorGuardado(error instanceof Error ? error.message : 'No se pudo cargar el plan de absorción.'));
+  }, [planId]);
 
   if (!user) return null;
 
@@ -52,57 +77,38 @@ export const PlanAbsorcionPlan: React.FC = () => {
     setModalSalidaAbierto(true);
   };
 
-  // Catálogos completos
-  const materiasPlanActual = [
-    'PRG101 · Programación I',
-    'ALG101 · Álgebra Lineal',
-    'BDD203 · Bases de Datos',
-    'ISI301 · Ingeniería de Software I',
-    'RED202 · Redes I'
-  ];
-
-  const materiasPlanAnteriorISI2022 = [
-    'PRG100 · Introducción a la Programación (2022)',
-    'MAT100 · Álgebra y Matrices (2022)',
-    'BDD200 · Diseño de Bases de Datos (2022)',
-    'FIS100 · Física I (2022)'
-  ];
-
-  const materiasFacultadGeneral = [
-    ...materiasPlanAnteriorISI2022,
-    'MAT101 · Matemática Discreta (Facultad)',
-    'QUI101 · Química General (Facultad)',
-    'CONT101 · Contabilidad Básica (Facultad)'
-  ];
-
-  const catalogoAbsorbidasBase = mostrarTodasFacultad ? materiasFacultadGeneral : materiasPlanAnteriorISI2022;
-
-  // Obtener los arrays de materias ya utilizadas en la tabla para excluirlas de los selectores
+  const catalogoAbsorbidasBase = mostrarTodasFacultad
+    ? asignaturasFacultad
+    : asignaturasFacultad.filter(asignatura =>
+      !asignaturasPlan.some(item => item.idAsignatura === asignatura.idAsignatura));
   const materiasAbsorbeOcupadas = pares.map(p => p.absorbe);
   const materiasAbsorbidasOcupadas = pares.map(p => p.absorbida);
 
-  // Filtrar catálogos excluyendo las ya seleccionadas y aplicando el filtro de búsqueda por texto
-  const materiasAbsorbeDisponibles = materiasPlanActual.filter(
-    m => !materiasAbsorbeOcupadas.includes(m) && m.toLowerCase().includes(filtroAbsorbe.toLowerCase())
+  const materiasAbsorbeDisponibles = asignaturasPlan.filter(
+    asignatura => !materiasAbsorbeOcupadas.includes(asignatura.idAsignatura)
+      && `${asignatura.codigoAsignatura} ${asignatura.nombreAsignatura}`.toLowerCase().includes(filtroAbsorbe.toLowerCase())
   );
 
   const materiasAbsorbidasDisponibles = catalogoAbsorbidasBase.filter(
-    m => !materiasAbsorbidasOcupadas.includes(m) && m.toLowerCase().includes(filtroAbsorbida.toLowerCase())
+    asignatura => !materiasAbsorbidasOcupadas.includes(asignatura.idAsignatura)
+      && `${asignatura.codigoAsignatura} ${asignatura.nombreAsignatura}`.toLowerCase().includes(filtroAbsorbida.toLowerCase())
   );
 
   const handleAgregarPar = () => {
-    const absorbeFinal = asignaturaAbsorbeSeleccionada || materiasAbsorbeDisponibles[0];
-    const absorbidaFinal = asignaturaAbsorbidaSeleccionada || materiasAbsorbidasDisponibles[0];
-
-    if (!absorbeFinal || !absorbidaFinal) return;
+    const absorbeFinal = materiasAbsorbeDisponibles.find(item =>
+      item.idAsignatura === Number(asignaturaAbsorbeSeleccionada)) ?? materiasAbsorbeDisponibles[0];
+    const absorbidaFinal = materiasAbsorbidasDisponibles.find(item =>
+      item.idAsignatura === Number(asignaturaAbsorbidaSeleccionada)) ?? materiasAbsorbidasDisponibles[0];
+    if (!absorbeFinal || !absorbidaFinal || absorbeFinal.idAsignatura === absorbidaFinal.idAsignatura) return;
 
     setPares([
       ...pares,
       {
-        id: Date.now().toString(),
-        absorbe: absorbeFinal,
-        absorbida: absorbidaFinal,
-        correspondencia: '90% · 4 UV'
+        id: `${absorbeFinal.idAsignatura}-${absorbidaFinal.idAsignatura}`,
+        absorbe: absorbeFinal.idAsignatura,
+        absorbida: absorbidaFinal.idAsignatura,
+        nombreAbsorbe: absorbeFinal.nombreAsignatura,
+        nombreAbsorbida: absorbidaFinal.nombreAsignatura,
       }
     ]);
     setAsignaturaAbsorbeSeleccionada('');
@@ -113,10 +119,20 @@ export const PlanAbsorcionPlan: React.FC = () => {
     setPares(pares.filter(p => p.id !== id));
   };
 
-  const handleGuardar = (e: React.FormEvent) => {
+  const handleGuardar = async (e: React.FormEvent) => {
     e.preventDefault();
-    setGuardadoExitoso(true);
-    setTimeout(() => setGuardadoExitoso(false), 4000);
+    try {
+      await planesApi.actualizarSeccion(Number(planId), 'plan-absorcion', {
+        politicas,
+        justificacion,
+        pares: pares.map(({ absorbe, absorbida }) => ({ absorbe, absorbida })),
+      });
+      setErrorGuardado('');
+      setGuardadoExitoso(true);
+      setTimeout(() => setGuardadoExitoso(false), 4000);
+    } catch (error) {
+      setErrorGuardado(error instanceof Error ? error.message : 'No se pudo guardar el plan de absorción.');
+    }
   };
 
   return (
@@ -245,9 +261,9 @@ export const PlanAbsorcionPlan: React.FC = () => {
                     {materiasAbsorbeDisponibles.length === 0 ? (
                       <option disabled className="text-gray-400 py-1">No hay materias disponibles</option>
                     ) : (
-                      materiasAbsorbeDisponibles.map((mat, idx) => (
-                        <option key={idx} value={mat} className="py-1 cursor-pointer">
-                          {mat}
+                      materiasAbsorbeDisponibles.map((mat) => (
+                        <option key={mat.idAsignatura} value={mat.idAsignatura} className="py-1 cursor-pointer">
+                          {mat.codigoAsignatura} · {mat.nombreAsignatura}
                         </option>
                       ))
                     )}
@@ -287,9 +303,9 @@ export const PlanAbsorcionPlan: React.FC = () => {
                     {materiasAbsorbidasDisponibles.length === 0 ? (
                       <option disabled className="text-gray-400 py-1">No hay materias disponibles</option>
                     ) : (
-                      materiasAbsorbidasDisponibles.map((mat, idx) => (
-                        <option key={idx} value={mat} className="py-1 cursor-pointer">
-                          {mat}
+                      materiasAbsorbidasDisponibles.map((mat) => (
+                        <option key={mat.idAsignatura} value={mat.idAsignatura} className="py-1 cursor-pointer">
+                          {mat.codigoAsignatura} · {mat.nombreAsignatura}
                         </option>
                       ))
                     )}
@@ -315,23 +331,21 @@ export const PlanAbsorcionPlan: React.FC = () => {
                     <tr className="bg-gray-50 border-b border-gray-200 text-[10px] font-bold text-gray-500 uppercase tracking-wider">
                       <th className="p-3.5">Absorbe · Plan actual</th>
                       <th className="p-3.5">Absorbida · Plan anterior</th>
-                      <th className="p-3.5">Correspondencia</th>
                       <th className="p-3.5 text-right">Acción</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-100 text-xs text-gray-800">
                     {pares.length === 0 ? (
                       <tr>
-                        <td colSpan={4} className="p-6 text-center text-gray-400">
+                        <td colSpan={3} className="p-6 text-center text-gray-400">
                           No hay pares de absorción registrados.
                         </td>
                       </tr>
                     ) : (
                       pares.map((p) => (
                         <tr key={p.id} className="hover:bg-gray-50/50 transition">
-                          <td className="p-3.5 font-semibold text-[#050758]">{p.absorbe}</td>
-                          <td className="p-3.5 text-gray-600">{p.absorbida}</td>
-                          <td className="p-3.5 text-gray-500">{p.correspondencia}</td>
+                          <td className="p-3.5 font-semibold text-[#050758]">{p.nombreAbsorbe}</td>
+                          <td className="p-3.5 text-gray-600">{p.nombreAbsorbida}</td>
                           <td className="p-3.5 text-right">
                             <button
                               type="button"
@@ -370,7 +384,7 @@ export const PlanAbsorcionPlan: React.FC = () => {
           {/* Pie de Formulario Común */}
           <div className="pt-4 border-t border-gray-100 flex flex-col sm:flex-row items-center justify-between gap-4">
             <p className="text-xs text-gray-400">
-              {guardadoExitoso ? (
+              {errorGuardado ? errorGuardado : guardadoExitoso ? (
                 <span className="inline-flex items-center gap-1.5 text-[#2D5A1E] font-bold bg-[#8CB83C]/20 px-3 py-1.5 rounded-lg transition-all">
                   <CheckCircle2 className="w-4 h-4 text-[#4C8C23]" />
                   ¡Plan de absorción guardado con éxito!

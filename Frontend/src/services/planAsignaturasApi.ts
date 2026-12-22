@@ -12,6 +12,8 @@ export interface AsignaturasDePlanApi {
     nombreAsignatura: string;
     areaFormacion: string;
     unidadesValorativas: number;
+    idsPrerrequisitosAsignatura: number[];
+    prerrequisitosNoAsignatura: string[];
   }[];
   asignaturas: {
     idAsignatura: number;
@@ -23,6 +25,7 @@ export interface AsignaturasDePlanApi {
     numeroOrden: number;
     seccionesCompletas: number;
     seccionesTotal: number;
+    idsPrerrequisitosAsignatura: number[];
   }[];
 }
 

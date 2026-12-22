@@ -63,6 +63,7 @@ CREATE TABLE Facultad (
     descripcion_facultad VARCHAR(200),
     estado_registro ENUM('activo', 'inactivo') NOT NULL DEFAULT 'activo',
     PRIMARY KEY (id_facultad),
+    CONSTRAINT uq_facultad_sede_nombre UNIQUE (id_sede, nombre_facultad),
     FOREIGN KEY (id_sede) REFERENCES Sede(id_sede)
 ) ENGINE=InnoDB;
 
@@ -73,6 +74,7 @@ CREATE TABLE Carreras (
     nombre_carrera VARCHAR(200) NOT NULL,
     estado_registro ENUM('activo', 'inactivo') NOT NULL DEFAULT 'activo',
     PRIMARY KEY (id_carrera),
+    CONSTRAINT uq_carrera_facultad_nombre UNIQUE (id_facultad, nombre_carrera),
     FOREIGN KEY (id_facultad) REFERENCES Facultad(id_facultad)
 ) ENGINE=InnoDB;
 
@@ -80,9 +82,10 @@ CREATE TABLE Carreras (
 CREATE TABLE Planes_estudio (
     id_plan INT AUTO_INCREMENT NOT NULL,
     id_carrera INT NOT NULL,
-    modalidad ENUM('presencial','semipresencial','virtual') NOT NULL,
+    modalidad ENUM('presencial','nopresencial','semipresencial') NOT NULL,
     ciclo_inicio VARCHAR(20) NOT NULL,
     ciclo_fin VARCHAR(20) NOT NULL,
+    duracion_semanas VARCHAR(50),
     fecha_aprobacion DATETIME,
     estado_plan ENUM(
         'borrador',
@@ -104,6 +107,7 @@ CREATE TABLE Planes_estudio (
     ingresos_equivalencias_extranjero MEDIUMTEXT,
     equivalencia_creditos_uvs MEDIUMTEXT,
     politicas_absorcion MEDIUMTEXT,
+    justificacion_absorcion MEDIUMTEXT,
     servicio_social_practicas_profesionales MEDIUMTEXT,
     orientacion_metodologica MEDIUMTEXT,
     PRIMARY KEY (id_plan),
@@ -158,18 +162,6 @@ CREATE TABLE Tokens_autenticacion (
     PRIMARY KEY (id_token),
     FOREIGN KEY (id_usuario) REFERENCES Usuarios(id_usuario)
 ) ENGINE=InnoDB;
-
-CREATE TABLE Restauraciones_jerarquia (
-    id_restauracion INT AUTO_INCREMENT NOT NULL,
-    tipo_raiz VARCHAR(20) NOT NULL,
-    id_raiz INT NOT NULL,
-    tipo_entidad VARCHAR(20) NOT NULL,
-    id_entidad INT NOT NULL,
-    estado_previo VARCHAR(32) NOT NULL,
-    PRIMARY KEY (id_restauracion),
-    INDEX idx_restauraciones_jerarquia_raiz (tipo_raiz, id_raiz)
-) ENGINE=InnoDB;
-
 
 CREATE TABLE Registro_cambios (
     id_registro_cambio INT AUTO_INCREMENT NOT NULL,
@@ -288,7 +280,6 @@ CREATE TABLE Materiales_didacticos (
     FOREIGN KEY (id_plan) REFERENCES Planes_estudio(id_plan)
 ) ENGINE=InnoDB;
 
-
 -- =========================================================
 -- 6. OBJETIVOS Y CONTENIDOS DE ASIGNATURAS
 -- =========================================================
@@ -326,11 +317,13 @@ CREATE TABLE Contenidos (
 
 CREATE TABLE Tematica_ley (
     id_tematica_ley INT AUTO_INCREMENT NOT NULL,
+    id_plan INT,
     id_asignatura INT,
     nombre MEDIUMTEXT,
     legislacion MEDIUMTEXT,
     otras_estrategias MEDIUMTEXT,
     PRIMARY KEY (id_tematica_ley),
+    CONSTRAINT FK_Tematica_ley_Planes_estudio FOREIGN KEY (id_plan) REFERENCES Planes_estudio(id_plan),
     FOREIGN KEY (id_asignatura) REFERENCES Asignaturas(id_asignatura)
 ) ENGINE=InnoDB;
 

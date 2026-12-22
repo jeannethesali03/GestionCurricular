@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, CheckCircle2, Save, BookOpen } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { ModalReferencia } from '../../components/modals/ModalReferencia';
 import { ModalAlertaSalida } from '../../components/modals/ModalAlertaSalida';
+import { planesApi } from '../../services/planesApi';
 
 export const ServicioSocialPlan: React.FC = () => {
   const { planId } = useParams();
@@ -18,6 +19,12 @@ export const ServicioSocialPlan: React.FC = () => {
   const [modalSalidaAbierto, setModalSalidaAbierto] = useState(false);
   const [rutaDestinoPendiente, setRutaDestinoPendiente] = useState<string | null>(null);
 
+  useEffect(() => {
+    const id = Number(planId);
+    if (Number.isInteger(id) && id > 0)
+      planesApi.obtener(id).then((plan) => setTexto(plan.servicioSocialPracticasProfesionales || '')).catch(() => {});
+  }, [planId]);
+
   if (!user) return null;
 
   const intentarSalir = (destino: string) => {
@@ -25,10 +32,15 @@ export const ServicioSocialPlan: React.FC = () => {
     setModalSalidaAbierto(true);
   };
 
-  const handleGuardar = (e: React.FormEvent) => {
+  const handleGuardar = async (e: React.FormEvent) => {
     e.preventDefault();
-    setGuardadoExitoso(true);
-    setTimeout(() => setGuardadoExitoso(false), 4000);
+    try {
+      await planesApi.actualizarSeccion(Number(planId), 'practicas', { texto });
+      setGuardadoExitoso(true);
+      setTimeout(() => setGuardadoExitoso(false), 4000);
+    } catch (error) {
+      alert(error instanceof Error ? error.message : 'No se pudo guardar.');
+    }
   };
 
   return (

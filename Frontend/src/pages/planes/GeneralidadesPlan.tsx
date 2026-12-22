@@ -1,9 +1,22 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, CheckCircle2, Save, Info, BookOpen } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { ModalReferencia } from '../../components/modals/ModalReferencia';
 import { ModalAlertaSalida } from '../../components/modals/ModalAlertaSalida';
+import { planesApi } from '../../services/planesApi';
+
+type ModalidadPlan = 'presencial' | 'nopresencial' | 'semipresencial';
+
+// Los ciclos se guardan como "numero-año" (por ejemplo 1-2028); la pantalla solo edita el año.
+function separarCiclo(ciclo: string): { prefijo: string; anio: string } {
+  const partes = /^([12]-)?(\d{4})$/.exec(ciclo.trim());
+  return partes ? { prefijo: partes[1] ?? '', anio: partes[2] } : { prefijo: '', anio: ciclo };
+}
+
+function opcionesAnio(anios: string[], actual: string): string[] {
+  return anios.includes(actual) ? anios : [...anios, actual].sort();
+}
 
 export const GeneralidadesPlan: React.FC = () => {
   const { planId } = useParams();
@@ -12,11 +25,13 @@ export const GeneralidadesPlan: React.FC = () => {
 
   // Estados de los campos de generalidades del plan
   const [tituloOtorgar, setTituloOtorgar] = useState('Ingeniero/a en Sistemas');
-  const [modalidad, setModalidad] = useState('Presencial');
+  const [modalidad, setModalidad] = useState<ModalidadPlan>('presencial');
   const [vigenciaCiclos, setVigenciaCiclos] = useState('10 ciclos');
   const [duracionSemanas, setDuracionSemanas] = useState('20 semanas');
   const [anioInicio, setAnioInicio] = useState('2027');
   const [anioFin, setAnioFin] = useState('2031');
+  const [prefijoInicio, setPrefijoInicio] = useState('1-');
+  const [prefijoFin, setPrefijoFin] = useState('2-');
   const [requisitosIngreso, setRequisitosIngreso] = useState(
     'Título de bachiller o equivalente reconocido por el Ministerio de Educación; aprobación del proceso institucional de admisión; presentación de documento de identidad y expediente académico completo.'
   );
@@ -30,6 +45,23 @@ export const GeneralidadesPlan: React.FC = () => {
   const [modalSalidaAbierto, setModalSalidaAbierto] = useState(false);
   const [rutaDestinoPendiente, setRutaDestinoPendiente] = useState<string | null>(null);
 
+  useEffect(() => {
+    const id = Number(planId);
+    if (!Number.isInteger(id) || id <= 0) return;
+    planesApi.obtener(id).then((plan) => {
+      setTituloOtorgar(plan.tituloOtorgar || '');
+      setModalidad(plan.modalidad);
+      const inicio = separarCiclo(plan.cicloInicio || '1-2027');
+      const fin = separarCiclo(plan.cicloFin || '2-2031');
+      setPrefijoInicio(inicio.prefijo);
+      setAnioInicio(inicio.anio);
+      setPrefijoFin(fin.prefijo);
+      setAnioFin(fin.anio);
+      setDuracionSemanas(plan.duracionSemanas ?? '20 semanas');
+      setRequisitosIngreso(plan.requisitosIngreso || '');
+    }).catch(() => {});
+  }, [planId]);
+
   if (!user) return null;
 
   const intentarSalir = (destino: string) => {
@@ -37,10 +69,22 @@ export const GeneralidadesPlan: React.FC = () => {
     setModalSalidaAbierto(true);
   };
 
-  const handleGuardar = (e: React.FormEvent) => {
+  const handleGuardar = async (e: React.FormEvent) => {
     e.preventDefault();
-    setGuardadoExitoso(true);
-    setTimeout(() => setGuardadoExitoso(false), 4000);
+    try {
+      await planesApi.actualizarSeccion(Number(planId), 'generalidades-carrera', {
+        tituloOtorgar,
+        modalidad,
+        cicloInicio: `${prefijoInicio}${anioInicio}`,
+        cicloFin: `${prefijoFin}${anioFin}`,
+        duracionSemanas,
+        requisitosIngreso,
+      });
+      setGuardadoExitoso(true);
+      setTimeout(() => setGuardadoExitoso(false), 4000);
+    } catch (error) {
+      alert(error instanceof Error ? error.message : 'No se pudieron guardar las generalidades.');
+    }
   };
 
   return (
@@ -112,12 +156,12 @@ export const GeneralidadesPlan: React.FC = () => {
               </label>
               <select
                 value={modalidad}
-                onChange={(e) => setModalidad(e.target.value)}
+                onChange={(e) => setModalidad(e.target.value as ModalidadPlan)}
                 className="w-full text-xs font-semibold text-gray-900 bg-transparent focus:outline-none cursor-pointer"
               >
-                <option value="Presencial">Presencial</option>
-                <option value="Virtual">Virtual</option>
-                <option value="Híbrida">Híbrida</option>
+                <option value="presencial">Presencial</option>
+                <option value="nopresencial">No Presencial</option>
+                <option value="semipresencial">Semipresencial</option>
               </select>
             </div>
 
@@ -157,9 +201,9 @@ export const GeneralidadesPlan: React.FC = () => {
                 onChange={(e) => setAnioInicio(e.target.value)}
                 className="w-full text-xs font-semibold text-gray-900 bg-transparent focus:outline-none cursor-pointer"
               >
-                <option value="2026">2026</option>
-                <option value="2027">2027</option>
-                <option value="2028">2028</option>
+                {opcionesAnio(['2026', '2027', '2028'], anioInicio).map((anio) => (
+                  <option key={anio} value={anio}>{anio}</option>
+                ))}
               </select>
             </div>
 
@@ -173,9 +217,9 @@ export const GeneralidadesPlan: React.FC = () => {
                 onChange={(e) => setAnioFin(e.target.value)}
                 className="w-full text-xs font-semibold text-gray-900 bg-transparent focus:outline-none cursor-pointer"
               >
-                <option value="2030">2030</option>
-                <option value="2031">2031</option>
-                <option value="2032">2032</option>
+                {opcionesAnio(['2030', '2031', '2032'], anioFin).map((anio) => (
+                  <option key={anio} value={anio}>{anio}</option>
+                ))}
               </select>
             </div>
 

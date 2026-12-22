@@ -16,8 +16,23 @@ public class UnitTest1
         using var context = new GestionCurricularDbContext(options);
         var model = context.Model;
 
-        Assert.Equal(38, model.GetEntityTypes().Count());
+        Assert.Equal(37, model.GetEntityTypes().Count());
         Assert.NotNull(model.FindEntityType(typeof(PlanAsignatura)));
+        Assert.Equal(
+            "imagen",
+            model.FindEntityType(typeof(MaterialDidactico))!
+                .FindProperty(nameof(MaterialDidactico.Imagen))!
+                .GetColumnName());
+        Assert.True(model.FindEntityType(typeof(Facultad))!
+            .GetIndexes()
+            .Single(index => index.Properties.Select(property => property.Name)
+                .SequenceEqual([nameof(Facultad.IdSede), nameof(Facultad.NombreFacultad)]))
+            .IsUnique);
+        Assert.True(model.FindEntityType(typeof(Carrera))!
+            .GetIndexes()
+            .Single(index => index.Properties.Select(property => property.Name)
+                .SequenceEqual([nameof(Carrera.IdFacultad), nameof(Carrera.NombreCarrera)]))
+            .IsUnique);
         Assert.Null(model.FindEntityType(typeof(Asignatura))!
             .FindProperty("NumeroOrden"));
         Assert.Null(model.FindEntityType(typeof(Asignatura))!

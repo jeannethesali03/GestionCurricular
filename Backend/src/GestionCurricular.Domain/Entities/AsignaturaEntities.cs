@@ -211,6 +211,9 @@ public class TematicaLey
     [Column("id_tematica_ley")]
     public int IdTematicaLey { get; set; }
 
+    [Column("id_plan")]
+    public int? IdPlan { get; set; }
+
     [Column("id_asignatura")]
     public int? IdAsignatura { get; set; }
 
@@ -224,6 +227,7 @@ public class TematicaLey
     public string? OtrasEstrategias { get; set; }
 
     public Asignatura? Asignatura { get; set; }
+    public PlanEstudio? PlanEstudio { get; set; }
 }
 
 [Table("Referencias_bibliograficas_asignatura")]

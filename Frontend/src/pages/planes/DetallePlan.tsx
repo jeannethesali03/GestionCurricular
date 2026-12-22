@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { ModalDescargarReporteWord } from '../../components/modals/ModalDescargarReporteWord';
+import { planesApi, type PlanEstudioApi } from '../../services/planesApi';
 
 export interface SeccionPlan {
   id: string;
@@ -19,9 +20,11 @@ export const DetallePlan: React.FC = () => {
 
   // Estado para controlar la apertura del modal de descarga
   const [modalReporteAbierto, setModalReporteAbierto] = useState(false);
-
-  // 17 secciones del plan de estudio sin íconos
-  const [secciones] = useState<SeccionPlan[]>([
+  const [plan, setPlan] = useState<PlanEstudioApi | null>(null);
+  const [cargando, setCargando] = useState(true);
+  const [errorCarga, setErrorCarga] = useState('');
+  const [bloqueos, setBloqueos] = useState<Record<string, string>>({});
+  const [secciones, setSecciones] = useState<SeccionPlan[]>([
     { id: '01', numero: 'SECCIÓN 01', titulo: 'Generalidades de la carrera', descripcion: '6 campos · Datos académicos', estado: 'Completa', ruta: 'generalidades-carrera' },
     { id: '02', numero: 'SECCIÓN 02', titulo: 'Fundamentación de la carrera', descripcion: 'Marco institucional y pedagógico', estado: 'Completa', ruta: 'fundamentacion' },
     { id: '03', numero: 'SECCIÓN 03', titulo: 'Justificación de la carrera', descripcion: 'Pertinencia social y profesional', estado: 'Completa', ruta: 'justificacion' },
@@ -40,6 +43,62 @@ export const DetallePlan: React.FC = () => {
     { id: '16', numero: 'SECCIÓN 16', titulo: 'Programación de actividades', descripcion: '2 áreas · 5 actividades', estado: 'Completa', ruta: 'programacion-actividades' },
     { id: '17', numero: 'SECCIÓN 17', titulo: 'Matriz de congruencia', descripcion: '3 objetivos · 6 asignaturas', estado: 'Completa', ruta: 'matriz-congruencia' },
   ]);
+  const id = Number(planId);
+  const planIdValido = Number.isInteger(id) && id > 0;
+
+  useEffect(() => {
+    if (!planIdValido) return;
+    let vigente = true;
+    const cargar = async () => {
+      try {
+        const resultado = await planesApi.obtenerDetalles(id);
+        if (!vigente) return;
+        const planActual = resultado.plan;
+        setPlan(planActual);
+
+        const completas: Record<string, boolean> = {
+          'generalidades-carrera': Boolean(planActual.tituloOtorgar?.trim() && planActual.requisitosIngreso?.trim()),
+          fundamentacion: Boolean(planActual.fundamentacion?.trim()),
+          justificacion: Boolean(planActual.justificacion?.trim()),
+          'objetivos-carrera': Array.isArray(resultado.objetivosCarrera) && resultado.objetivosCarrera.length > 0,
+          'perfil-ingreso': (resultado.perfilesCurriculares ?? []).some((perfil) => perfil.perfilesIngreso.length > 0),
+          'perfil-profesional': (resultado.perfilesCurriculares ?? []).some((perfil) => perfil.perfilesEgreso.length > 0),
+          'estructura-curricular': Boolean(planActual.imagenPensum || planActual.asignaturasCicloExtraordinario),
+          'programas-asignatura': Array.isArray((resultado as Record<string, unknown>).asignaturas) && ((resultado as Record<string, unknown>).asignaturas as unknown[]).length > 0,
+          materiales: Array.isArray(resultado.materialesDidacticos) && resultado.materialesDidacticos.length > 0,
+          practicas: Boolean(planActual.servicioSocialPracticasProfesionales?.trim()),
+          orientaciones: Boolean(planActual.orientacionMetodologica?.trim()) || (Array.isArray(resultado.orientacionesMetodologicas) && resultado.orientacionesMetodologicas.length > 0),
+          'evaluacion-aprendizajes': (resultado.evaluacionesAprendizaje ?? []).length > 0,
+          permanencia: Boolean(planActual.requisitosPermanenciaGraduacion?.trim()) || (Array.isArray(resultado.requisitosPermanenciaGraduacion) && resultado.requisitosPermanenciaGraduacion.length > 0),
+          'tematica-ley': (resultado.tematicasLey ?? []).length > 0,
+          'plan-absorcion': Boolean(planActual.politicasAbsorcion?.trim()),
+          'programacion-actividades': Array.isArray(resultado.actividades) && resultado.actividades.length > 0,
+          'matriz-congruencia': Array.isArray(resultado.matricesCongruencia) && resultado.matricesCongruencia.length > 0,
+        };
+        setSecciones((actuales) => actuales.map((seccion) => ({
+          ...seccion,
+          estado: completas[seccion.ruta] ? 'Completa' : 'Pendiente',
+        })));
+        setErrorCarga('');
+      } catch (error) {
+        if (vigente) setErrorCarga(error instanceof Error ? error.message : 'No se pudo cargar el plan.');
+      } finally {
+        if (vigente) setCargando(false);
+      }
+    };
+    void cargar();
+    const actualizarBloqueos = () => {
+      planesApi.obtenerBloqueos(id)
+        .then((resultado) => { if (vigente) setBloqueos(resultado); })
+        .catch(() => {});
+    };
+    actualizarBloqueos();
+    const intervalo = window.setInterval(actualizarBloqueos, 5000);
+    return () => {
+      vigente = false;
+      window.clearInterval(intervalo);
+    };
+  }, [planId, planIdValido, id]);
 
   // Bloqueo total anti-retorno a edición desde el detalle
   useEffect(() => {
@@ -60,6 +119,16 @@ export const DetallePlan: React.FC = () => {
   }, []);
 
   if (!user) return null;
+  if (planIdValido && cargando) return <p className="text-xs text-gray-500">Cargando plan de estudio...</p>;
+  if (!planIdValido || errorCarga || !plan) {
+    return (
+      <div className="max-w-2xl mx-auto p-12 text-center space-y-4 bg-white rounded-2xl border border-gray-200 mt-16 shadow-sm">
+        <p className="text-6xl font-extrabold text-[#050758]">404</p>
+        <h2 className="text-2xl font-bold text-gray-900">Página no encontrada</h2>
+        <p className="text-xs text-gray-500">{!planIdValido ? 'El plan indicado no es válido.' : errorCarga || 'No tienes acceso a este plan.'}</p>
+      </div>
+    );
+  }
 
   // Cálculo de completitud
   const totalSecciones = secciones.length;
@@ -68,6 +137,7 @@ export const DetallePlan: React.FC = () => {
   const es100Porciento = porcentaje === 100;
 
   const handleCardClick = (ruta: string) => {
+    if (bloqueos[ruta]) return;
     navigate(`/planes/${planId || 'ISI-2027'}/${ruta}`);
   };
 
@@ -83,7 +153,7 @@ export const DetallePlan: React.FC = () => {
         <div>
           <div className="flex items-center gap-3">
             <h2 className="text-3xl font-bold text-[#050758] tracking-tight">
-              Ingeniería en Sistemas
+              {plan.nombreCarrera || 'Plan de estudio'}
             </h2>
             <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-gray-700 bg-gray-100 px-3 py-1 rounded-full">
               <span className="w-2 h-2 rounded-full bg-gray-500" />
@@ -91,7 +161,7 @@ export const DetallePlan: React.FC = () => {
             </span>
           </div>
           <p className="text-xs text-gray-500 mt-1 font-medium">
-            Ingeniería y Tecnología · ISI-2027 · Versión 2027–2031
+            {plan.nombreSede || 'Sede'} · {plan.nombreFacultad || 'Facultad'} · Plan {plan.idPlan}
           </p>
         </div>
       </div>
@@ -141,11 +211,13 @@ export const DetallePlan: React.FC = () => {
         <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
           {secciones.map((sec) => {
             const esCompleta = sec.estado === 'Completa';
+            const usuarioBloqueo = bloqueos[sec.ruta];
             return (
               <div
                 key={sec.id}
                 onClick={() => handleCardClick(sec.ruta)}
-                className="bg-white rounded-2xl border border-gray-200/80 p-5 shadow-[0_1px_3px_rgba(0,0,0,0.02)] flex flex-col justify-between space-y-4 hover:border-[#050758] hover:shadow-md transition cursor-pointer group"
+                aria-disabled={Boolean(usuarioBloqueo)}
+                className={`bg-white rounded-2xl border border-gray-200/80 p-5 shadow-[0_1px_3px_rgba(0,0,0,0.02)] flex flex-col justify-between space-y-4 transition ${usuarioBloqueo ? 'cursor-not-allowed opacity-60' : 'hover:border-[#050758] hover:shadow-md cursor-pointer group'}`}
               >
                 <div className="flex items-center justify-between">
                   <span className="text-[10px] font-bold uppercase tracking-wider text-gray-400">{sec.numero}</span>
@@ -155,18 +227,24 @@ export const DetallePlan: React.FC = () => {
                   <h4 className="text-sm font-bold text-gray-900 group-hover:text-[#050758] transition">
                     {sec.titulo}
                   </h4>
-                  <p className="text-xs text-gray-500 mt-1">{sec.descripcion}</p>
+                  <p className={`text-xs mt-1 ${usuarioBloqueo ? 'text-amber-700 font-semibold' : 'text-gray-500'}`}>
+                    {usuarioBloqueo
+                      ? `Vista bloqueada porque está siendo editada por "${usuarioBloqueo}".`
+                      : sec.descripcion}
+                  </p>
                 </div>
 
                 <div className="pt-3 border-t border-gray-100 flex items-center justify-between">
-                  <span className={`inline-flex items-center gap-1.5 text-xs font-medium ${esCompleta ? 'text-emerald-700' : 'text-amber-700'}`}>
-                    <span className={`w-2 h-2 rounded-full ${esCompleta ? 'bg-emerald-600' : 'bg-amber-500'}`} />
-                    {sec.estado}
+                  <span className={`inline-flex items-center gap-1.5 text-xs font-medium ${usuarioBloqueo ? 'text-amber-700' : esCompleta ? 'text-emerald-700' : 'text-gray-500'}`}>
+                    <span className={`w-2 h-2 rounded-full ${usuarioBloqueo ? 'bg-amber-600' : esCompleta ? 'bg-emerald-600' : 'bg-gray-400'}`} />
+                    {usuarioBloqueo ? 'Bloqueada' : sec.estado}
                   </span>
 
-                  <span className="text-xs text-[#050758] font-semibold group-hover:underline">
-                    Abrir sección →
-                  </span>
+                  {!usuarioBloqueo && (
+                    <span className="text-xs text-[#050758] font-semibold group-hover:underline">
+                      Editar
+                    </span>
+                  )}
                 </div>
               </div>
             );

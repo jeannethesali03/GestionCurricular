@@ -1,4 +1,4 @@
-export type UserRole = 'SUPER_USUARIO' | 'ADMINISTRADOR' | 'USUARIO';
+export type UserRole = 'SUPER_USUARIO' | 'ADMINISTRADOR' | 'USUARIO' | 'USUARIO_ESTANDAR';
 
 export interface UserSession {
   id: string;

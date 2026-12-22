@@ -6,8 +6,8 @@ namespace GestionCurricular.Domain.Entities;
 public enum ModalidadPlanEstudio
 {
     Presencial,
-    Semipresencial,
-    Virtual
+    NoPresencial,
+    Semipresencial
 }
 
 public enum EstadoPlanEstudio
@@ -41,7 +41,7 @@ public class PlanEstudio
     [Column("id_carrera")]
     public int IdCarrera { get; set; }
 
-    [Column("modalidad", TypeName = "enum('presencial','semipresencial','virtual')")]
+    [Column("modalidad", TypeName = "enum('presencial','nopresencial','semipresencial')")]
     public ModalidadPlanEstudio Modalidad { get; set; }
 
     [Required, MaxLength(20)]
@@ -51,6 +51,10 @@ public class PlanEstudio
     [Required, MaxLength(20)]
     [Column("ciclo_fin")]
     public string CicloFin { get; set; } = null!;
+
+    [MaxLength(50)]
+    [Column("duracion_semanas")]
+    public string? DuracionSemanas { get; set; }
 
     [Column("fecha_aprobacion")]
     public DateTime? FechaAprobacion { get; set; }
@@ -97,6 +101,9 @@ public class PlanEstudio
     [Column("politicas_absorcion", TypeName = "mediumtext")]
     public string? PoliticasAbsorcion { get; set; }
 
+    [Column("justificacion_absorcion", TypeName = "mediumtext")]
+    public string? JustificacionAbsorcion { get; set; }
+
     [Column("servicio_social_practicas_profesionales", TypeName = "mediumtext")]
     public string? ServicioSocialPracticasProfesionales { get; set; }
 
@@ -118,6 +125,7 @@ public class PlanEstudio
     public ICollection<MatrizCambio> MatricesCambios { get; set; } = [];
     public ICollection<MatrizCongruencia> MatricesCongruencia { get; set; } = [];
     public ICollection<PlanAsignatura> Asignaturas { get; set; } = [];
+    public ICollection<TematicaLey> TematicasLey { get; set; } = [];
 }
 
 [Table("Usuarios_participantes_plan")]
