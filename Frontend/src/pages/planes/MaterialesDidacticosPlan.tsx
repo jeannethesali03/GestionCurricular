@@ -1,15 +1,16 @@
-import React, { useState, useRef } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, CheckCircle2, Save, BookOpen, Upload, Plus, Trash2 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { ModalReferencia } from '../../components/modals/ModalReferencia';
 import { ModalAlertaSalida } from '../../components/modals/ModalAlertaSalida';
+import { planesApi } from '../../services/planesApi';
 
 interface MaterialItem {
   id: string;
   titulo: string;
   descripcion: string;
-  imagenes: { id: string; url: string; nombre: string; tamano: string }[];
+  imagen: { url: string; nombre: string; tamano: string } | null;
 }
 
 export const MaterialesDidacticosPlan: React.FC = () => {
@@ -22,7 +23,7 @@ export const MaterialesDidacticosPlan: React.FC = () => {
       id: '1',
       titulo: '',
       descripcion: '',
-      imagenes: [],
+      imagen: null,
     },
   ]);
 
@@ -34,6 +35,27 @@ export const MaterialesDidacticosPlan: React.FC = () => {
   const [rutaDestinoPendiente, setRutaDestinoPendiente] = useState<string | null>(null);
 
   const fileInputRefs = useRef<{ [key: string]: HTMLInputElement | null }>({});
+  const [errorGuardado, setErrorGuardado] = useState('');
+
+  useEffect(() => {
+    const id = Number(planId);
+    if (!Number.isInteger(id) || id <= 0) return;
+    planesApi.obtenerDetalles(id).then((detalle) => {
+      const datos = detalle.materialesDidacticos ?? [];
+      if (datos.length) {
+        setMateriales(datos.map((item, index) => {
+          return {
+            id: String(index),
+            titulo: item.nombre ?? '',
+            descripcion: item.descripcion ?? '',
+            imagen: item.imagen
+              ? { url: item.imagen, nombre: 'Imagen guardada', tamano: '' }
+              : null,
+          };
+        }));
+      }
+    }).catch((error: unknown) => setErrorGuardado(error instanceof Error ? error.message : 'No se pudieron cargar los materiales.'));
+  }, [planId]);
 
   if (!user) return null;
 
@@ -49,7 +71,7 @@ export const MaterialesDidacticosPlan: React.FC = () => {
         id: Date.now().toString(),
         titulo: '',
         descripcion: '',
-        imagenes: [],
+        imagen: null,
       },
     ]);
   };
@@ -66,50 +88,58 @@ export const MaterialesDidacticosPlan: React.FC = () => {
     );
   };
 
-  const handleSeleccionarImagenes = (materialId: string, e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files || files.length === 0) return;
+  const handleSeleccionarImagen = (materialId: string, e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
 
-    Array.from(files).forEach((file) => {
-      const reader = new FileReader();
-      reader.onload = (uploadEvent) => {
-        const nuevaImagen = {
-          id: `${Date.now()}-${Math.random()}`,
-          url: uploadEvent.target?.result as string,
-          nombre: file.name,
-          tamano: `${Math.round(file.size / 1024)} KB`,
-        };
+    const reader = new FileReader();
+    reader.onload = (uploadEvent) => {
+      const url = uploadEvent.target?.result;
+      if (typeof url !== 'string') return;
 
-        setMateriales((prev) =>
-          prev.map((mat) =>
-            mat.id === materialId
-              ? { ...mat, imagenes: [...mat.imagenes, nuevaImagen] }
-              : mat
-          )
-        );
-      };
-      reader.readAsDataURL(file);
-    });
-
-    if (fileInputRefs.current[materialId]) {
-      fileInputRefs.current[materialId]!.value = '';
-    }
+      setMateriales((prev) =>
+        prev.map((mat) =>
+          mat.id === materialId
+            ? {
+                ...mat,
+                imagen: {
+                  url,
+                  nombre: file.name,
+                  tamano: `${Math.round(file.size / 1024)} KB`,
+                },
+              }
+            : mat
+        )
+      );
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
   };
 
-  const handleQuitarImagen = (materialId: string, imgId: string) => {
+  const handleQuitarImagen = (materialId: string) => {
     setMateriales(
       materiales.map((mat) =>
         mat.id === materialId
-          ? { ...mat, imagenes: mat.imagenes.filter((img) => img.id !== imgId) }
+          ? { ...mat, imagen: null }
           : mat
       )
     );
   };
 
-  const handleGuardar = (e: React.FormEvent) => {
+  const handleGuardar = async (e: React.FormEvent) => {
     e.preventDefault();
-    setGuardadoExitoso(true);
-    setTimeout(() => setGuardadoExitoso(false), 4000);
+    try {
+      await planesApi.actualizarSeccion(Number(planId), 'materiales', {
+        materiales: materiales.map(({ titulo, descripcion, imagen }) => ({
+          titulo, descripcion, imagen: imagen?.url ?? null,
+        })),
+      });
+      setErrorGuardado('');
+      setGuardadoExitoso(true);
+      setTimeout(() => setGuardadoExitoso(false), 4000);
+    } catch (error) {
+      setErrorGuardado(error instanceof Error ? error.message : 'No se pudieron guardar los materiales.');
+    }
   };
 
   return (
@@ -211,13 +241,13 @@ export const MaterialesDidacticosPlan: React.FC = () => {
                     />
                   </div>
 
-                  {/* Sección de Imágenes múltiples */}
+                  {/* Imagen del material */}
                   <div className="space-y-4 pt-2">
                     <div className="flex items-center justify-between">
                       <div>
-                        <h4 className="text-xs font-bold text-gray-900">Imágenes del material</h4>
+                        <h4 className="text-xs font-bold text-gray-900">Imagen del material</h4>
                         <p className="text-[11px] text-gray-400 mt-0.5">
-                          PNG o JPG · Máximo 5 MB · Puedes agregar una o varias fotos
+                          PNG o JPG · Máximo 5 MB · Una imagen por material
                         </p>
                       </div>
 
@@ -227,8 +257,7 @@ export const MaterialesDidacticosPlan: React.FC = () => {
                         }}
                         type="file"
                         accept="image/png, image/jpeg"
-                        multiple
-                        onChange={(e) => handleSeleccionarImagenes(mat.id, e)}
+                        onChange={(e) => handleSeleccionarImagen(mat.id, e)}
                         className="hidden"
                       />
 
@@ -238,30 +267,28 @@ export const MaterialesDidacticosPlan: React.FC = () => {
                         className="inline-flex items-center gap-2 bg-white border border-gray-300 hover:border-[#050758] text-[#050758] text-xs font-bold px-4 py-2.5 rounded-xl shadow-xs transition cursor-pointer"
                       >
                         <Upload className="w-4 h-4" />
-                        Agregar fotos
+                        {mat.imagen ? 'Cambiar imagen' : 'Agregar imagen'}
                       </button>
                     </div>
 
                     {/* Galería de Vistas Previas */}
-                    {mat.imagenes.length > 0 && (
+                    {mat.imagen && (
                       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-2">
-                        {mat.imagenes.map((img) => (
                           <div
-                            key={img.id}
                             className="group relative rounded-2xl border border-gray-200 overflow-hidden bg-gray-50 aspect-[3/4] flex flex-col justify-end shadow-xs"
                           >
                             <img
-                              src={img.url}
-                              alt={img.nombre}
+                              src={mat.imagen.url}
+                              alt={mat.imagen.nombre}
                               className="absolute inset-0 w-full h-full object-cover"
                             />
                             <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/70 via-black/30 to-transparent p-3 flex items-end justify-between">
                               <span className="text-[10px] text-white font-medium truncate max-w-[100px]">
-                                {img.nombre}
+                                {mat.imagen.nombre}
                               </span>
                               <button
                                 type="button"
-                                onClick={() => handleQuitarImagen(mat.id, img.id)}
+                                onClick={() => handleQuitarImagen(mat.id)}
                                 className="bg-white/90 hover:bg-white text-red-600 p-1.5 rounded-lg transition cursor-pointer shadow-sm"
                                 title="Quitar imagen"
                               >
@@ -269,7 +296,6 @@ export const MaterialesDidacticosPlan: React.FC = () => {
                               </button>
                             </div>
                           </div>
-                        ))}
                       </div>
                     )}
                   </div>
@@ -293,7 +319,7 @@ export const MaterialesDidacticosPlan: React.FC = () => {
           {/* Pie de Formulario */}
           <div className="pt-4 border-t border-gray-100 flex flex-col sm:flex-row items-center justify-between gap-4">
             <p className="text-xs text-gray-400">
-              {guardadoExitoso ? (
+              {errorGuardado ? errorGuardado : guardadoExitoso ? (
                 <span className="inline-flex items-center gap-1.5 text-[#2D5A1E] font-bold bg-[#8CB83C]/20 px-3 py-1.5 rounded-lg transition-all">
                   <CheckCircle2 className="w-4 h-4 text-[#4C8C23]" />
                   ¡Materiales didácticos guardados con éxito!

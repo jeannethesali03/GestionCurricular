@@ -22,7 +22,8 @@ public sealed record PlanAsignaturaResponse(
     int NumeroCiclo,
     int NumeroOrden,
     int SeccionesCompletas,
-    int SeccionesTotal);
+    int SeccionesTotal,
+    IReadOnlyList<int> IdsPrerrequisitosAsignatura);
 
 /// <summary>Asignatura activa de la carrera que todavía puede vincularse a un plan.</summary>
 public sealed record AsignaturaPlanOpcionResponse(
@@ -30,7 +31,9 @@ public sealed record AsignaturaPlanOpcionResponse(
     string CodigoAsignatura,
     string NombreAsignatura,
     string AreaFormacion,
-    int UnidadesValorativas);
+    int UnidadesValorativas,
+    IReadOnlyList<int> IdsPrerrequisitosAsignatura,
+    IReadOnlyList<string> PrerrequisitosNoAsignatura);
 
 /// <summary>Plan y asignaturas relacionadas para la edición de su estructura curricular.</summary>
 public sealed record AsignaturasDePlanResponse(

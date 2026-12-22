@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, CheckCircle2, Save, BookOpen } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { ModalReferencia } from '../../components/modals/ModalReferencia';
 import { ModalAlertaSalida } from '../../components/modals/ModalAlertaSalida';
+import { planesApi } from '../../services/planesApi';
 
 export const FundamentacionPlan: React.FC = () => {
   const { planId } = useParams();
@@ -22,17 +23,28 @@ export const FundamentacionPlan: React.FC = () => {
   const [modalSalidaAbierto, setModalSalidaAbierto] = useState(false);
   const [rutaDestinoPendiente, setRutaDestinoPendiente] = useState<string | null>(null);
 
-  if (!user) return null;
-
   const intentarSalir = (destino: string) => {
     setRutaDestinoPendiente(destino);
     setModalSalidaAbierto(true);
   };
 
-  const handleGuardar = (e: React.FormEvent) => {
+  useEffect(() => {
+    const id = Number(planId);
+    if (!Number.isInteger(id) || id <= 0) return;
+    planesApi.obtener(id).then((plan) => setFundamentacion(plan.fundamentacion || '')).catch(() => {});
+  }, [planId]);
+
+  if (!user) return null;
+
+  const handleGuardar = async (e: React.FormEvent) => {
     e.preventDefault();
-    setGuardadoExitoso(true);
-    setTimeout(() => setGuardadoExitoso(false), 4000);
+    try {
+      await planesApi.actualizarSeccion(Number(planId), 'fundamentacion', { fundamentacion });
+      setGuardadoExitoso(true);
+      setTimeout(() => setGuardadoExitoso(false), 4000);
+    } catch (error) {
+      alert(error instanceof Error ? error.message : 'No se pudo guardar la fundamentación.');
+    }
   };
 
   return (

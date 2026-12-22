@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Search, ShieldCheck, Plus, Edit3, RefreshCw, X } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { planesApi, type PlanEstudioApi } from '../../services/planesApi';
 
 export interface PlanEstudio {
   id: string;
@@ -27,105 +28,45 @@ export const Planes: React.FC = () => {
   const [busqueda, setBusqueda] = useState('');
   const [facultadFiltro, setFacultadFiltro] = useState('Todas');
   const [estadoFiltro, setEstadoFiltro] = useState('Todos');
+  const rolActual = (user?.rol as string) || '';
+  const facultadFiltroActual =
+    rolActual !== 'SUPER_USUARIO' && user?.facultadNombre
+      ? user.facultadNombre
+      : facultadFiltro;
 
   // Estados para el Modal de cambio de estado
   const [modalAbierto, setModalAbierto] = useState<boolean>(false);
   const [planSeleccionado, setPlanSeleccionado] = useState<PlanEstudio | null>(null);
   const [nuevoEstado, setNuevoEstado] = useState<'Borrador' | 'En Revisión' | 'Aprobado'>('Borrador');
-
-  const rolActual = (user?.rol as string) || '';
-
   useEffect(() => {
     if (!user) return;
-    if (rolActual !== 'SUPER_USUARIO' && user.facultadNombre) {
-      setFacultadFiltro(user.facultadNombre);
-    }
-
-    // Inyección de planes mock con asignaciones variadas (algunos sin asignar)
-    const obtenerPlanesMock = () => {
-      try {
-        setCargando(true);
-        const planesInyectados: PlanEstudio[] = [
-          {
-            id: 'plan-01',
-            nombre: 'Ingeniería en Desarrollo de Software',
-            codigo: 'IDS-2026',
-            version: 'v1.0',
-            facultad: 'Ingeniería y Tecnología',
-            asignadoANombre: 'Lucía Méndez',
-            asignadoAUsuarioId: user.id, // Asignado al usuario actual
-            porcentaje: 85,
-            seccionesCompletas: 17,
-            seccionesTotal: 20,
-            estado: 'En Revisión',
-            asignaturasVinculadas: 42,
-          },
-          {
-            id: 'plan-02',
-            nombre: 'Licenciatura en Administración de Empresas',
-            codigo: 'LAE-2025',
-            version: 'v2.1',
-            facultad: 'Ciencias Económicas',
-            asignadoANombre: 'Carlos Ruiz',
-            asignadoAUsuarioId: 'otro-id',
-            porcentaje: 100,
-            seccionesCompletas: 20,
-            seccionesTotal: 20,
-            estado: 'Aprobado',
-            asignaturasVinculadas: 38,
-          },
-          {
-            id: 'plan-03',
-            nombre: 'Ingeniería Industrial',
-            codigo: 'IIN-2026',
-            version: 'v1.0',
-            facultad: 'Ingeniería y Tecnología',
-            asignadoANombre: undefined, // Sin asignar (mostrará guion - y NO le aparecerá al usuario normal)
-            asignadoAUsuarioId: undefined,
-            porcentaje: 45,
-            seccionesCompletas: 9,
-            seccionesTotal: 20,
-            estado: 'Borrador',
-            asignaturasVinculadas: 35,
-          },
-          {
-            id: 'plan-04',
-            nombre: 'Licenciatura en Ciencias Jurídicas',
-            codigo: 'DER-2025',
-            version: 'v1.2',
-            facultad: 'Jurisprudencia y Ciencias Sociales',
-            asignadoANombre: 'María Elena Flores',
-            asignadoAUsuarioId: 'otro-id',
-            porcentaje: 90,
-            seccionesCompletas: 18,
-            seccionesTotal: 20,
-            estado: 'En Revisión',
-            asignaturasVinculadas: 50,
-          },
-          {
-            id: 'plan-05',
-            nombre: 'Técnico en Enfermería',
-            codigo: 'ENF-2026',
-            version: 'v1.0',
-            facultad: 'Ciencias de la Salud',
-            asignadoANombre: undefined, // Sin asignar (sin dueño)
-            asignadoAUsuarioId: undefined,
-            porcentaje: 20,
-            seccionesCompletas: 4,
-            seccionesTotal: 20,
-            estado: 'Borrador',
-            asignaturasVinculadas: 24,
-          },
-        ];
-        setPlanes(planesInyectados);
-      } catch (error) {
-        console.error('Error al cargar los planes:', error);
-      } finally {
-        setCargando(false);
-      }
-    };
-
-    obtenerPlanesMock();
+    let vigente = true;
+    planesApi.listar(rolActual === 'SUPER_USUARIO')
+      .then((resultado) => {
+        if (!vigente) return;
+        const convertidos: PlanEstudio[] = resultado.map((plan: PlanEstudioApi) => ({
+          id: String(plan.idPlan),
+          nombre: plan.nombreCarrera || 'Plan sin nombre',
+          codigo: `Plan ${plan.idPlan}`,
+          version: `${plan.cicloInicio}–${plan.cicloFin}`,
+          facultad: plan.nombreFacultad || user.facultadNombre || 'Sin facultad',
+          asignadoANombre: rolActual === 'USUARIO_ESTANDAR' || rolActual === 'USUARIO' ? user.nombre : undefined,
+          asignadoAUsuarioId: rolActual === 'USUARIO_ESTANDAR' || rolActual === 'USUARIO' ? user.id : undefined,
+          porcentaje: 0,
+          seccionesCompletas: 0,
+          seccionesTotal: 17,
+          estado: plan.estadoPlan === 'aprobado'
+            ? 'Aprobado'
+            : plan.estadoPlan === 'en_revision'
+              ? 'En Revisión'
+              : 'Borrador',
+          asignaturasVinculadas: 0,
+        }));
+        setPlanes(convertidos);
+      })
+      .catch((error: unknown) => console.error(error))
+      .finally(() => { if (vigente) setCargando(false); });
+    return () => { vigente = false; };
   }, [user, rolActual]);
 
   const planesFiltrados = useMemo(() => {
@@ -146,7 +87,7 @@ export const Planes: React.FC = () => {
       } 
       // 3. Superusuario: Todos los planes (respeta el filtro visual superior de facultad)
       else if (rolActual === 'SUPER_USUARIO') {
-        coincideRolYFacultad = facultadFiltro === 'Todas' || plan.facultad === facultadFiltro;
+        coincideRolYFacultad = facultadFiltroActual === 'Todas' || plan.facultad === facultadFiltroActual;
       }
 
       const coincideEstado =
@@ -154,7 +95,7 @@ export const Planes: React.FC = () => {
 
       return coincideTexto && coincideRolYFacultad && coincideEstado;
     });
-  }, [planes, busqueda, facultadFiltro, estadoFiltro, user, rolActual]);
+  }, [planes, busqueda, facultadFiltroActual, estadoFiltro, user, rolActual]);
 
   if (!user) return null;
 
@@ -190,9 +131,13 @@ export const Planes: React.FC = () => {
   const guardarCambioEstado = async () => {
     if (!planSeleccionado) return;
     try {
-      setPlanes(
-        planes.map((p) => (p.id === planSeleccionado.id ? { ...p, estado: nuevoEstado } : p))
-      );
+      const estadoApi = nuevoEstado === 'Aprobado'
+        ? 'aprobado'
+        : nuevoEstado === 'En Revisión'
+          ? 'en_revision'
+          : 'borrador';
+      await planesApi.cambiarEstado(Number(planSeleccionado.id), estadoApi);
+      setPlanes(planes.map((p) => (p.id === planSeleccionado.id ? { ...p, estado: nuevoEstado } : p)));
       setModalAbierto(false);
       setPlanSeleccionado(null);
     } catch (error) {
@@ -317,7 +262,7 @@ export const Planes: React.FC = () => {
           <div className="md:col-span-3 border border-gray-200 rounded-xl px-3.5 py-2 flex flex-col justify-center">
             <label className="text-[10px] font-medium text-gray-400">Facultad</label>
             <select
-              value={facultadFiltro}
+              value={facultadFiltroActual}
               onChange={(e) => setFacultadFiltro(e.target.value)}
               disabled={rolActual !== 'SUPER_USUARIO'}
               className="w-full text-xs font-medium text-gray-800 bg-transparent mt-0.5 focus:outline-none disabled:opacity-90 cursor-pointer"

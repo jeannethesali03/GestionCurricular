@@ -50,6 +50,7 @@ builder.Services.AddScoped<IUsuariosService, UsuariosService>();
 builder.Services.AddScoped<IEmailSender, SmtpEmailSender>();
 builder.Services.AddScoped<IDesactivacionesUniversidadService, DesactivacionesUniversidadService>();
 builder.Services.AddSingleton<AsignaturaEdicionLockService>();
+builder.Services.AddSingleton<PlanEdicionLockService>();
 builder.Services.AddSingleton<SesionPorPestanaService>();
 builder.Services.AddExceptionHandler<UsuarioServiceExceptionHandler>();
 builder.Services.AddProblemDetails();

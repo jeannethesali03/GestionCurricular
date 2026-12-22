@@ -138,6 +138,7 @@ public sealed class SedesController(
             Title = $"No se puede editar una {tipo} inactiva. Actívela primero.",
             Status = StatusCodes.Status409Conflict
         });
+
 }
 
 [ApiController]
@@ -201,10 +202,19 @@ public sealed class FacultadesController(
             });
         }
 
+        var nombre = request.NombreFacultad.Trim();
+        if (await db.Facultades.AnyAsync(
+                facultad => facultad.IdSede == request.IdSede
+                    && facultad.NombreFacultad == nombre,
+                cancellationToken))
+        {
+            return NombreDuplicado("La sede ya tiene una facultad con ese nombre.");
+        }
+
         var facultad = new Facultad
         {
             IdSede = request.IdSede,
-            NombreFacultad = request.NombreFacultad.Trim(),
+            NombreFacultad = nombre,
             Decano = request.Decano?.Trim(),
             DescripcionFacultad = request.DescripcionFacultad?.Trim(),
             EstadoRegistro = EstadoRegistro.Activo
@@ -235,6 +245,15 @@ public sealed class FacultadesController(
             });
         }
 
+        if (facultad.IdSede != request.IdSede)
+        {
+            return Conflict(new ProblemDetails
+            {
+                Title = "La sede de una facultad no se puede cambiar después de crearla.",
+                Status = StatusCodes.Status409Conflict
+            });
+        }
+
         if (!await db.Sedes.AnyAsync(
                 sede => sede.IdSede == request.IdSede
                     && sede.EstadoRegistro == EstadoRegistro.Activo,
@@ -247,8 +266,17 @@ public sealed class FacultadesController(
             });
         }
 
-        facultad.IdSede = request.IdSede;
-        facultad.NombreFacultad = request.NombreFacultad.Trim();
+        var nombre = request.NombreFacultad.Trim();
+        if (await db.Facultades.AnyAsync(
+                otra => otra.IdSede == facultad.IdSede
+                    && otra.IdFacultad != id
+                    && otra.NombreFacultad == nombre,
+                cancellationToken))
+        {
+            return NombreDuplicado("La sede ya tiene una facultad con ese nombre.");
+        }
+
+        facultad.NombreFacultad = nombre;
         facultad.Decano = request.Decano?.Trim();
         facultad.DescripcionFacultad = request.DescripcionFacultad?.Trim();
         await db.SaveChangesAsync(cancellationToken);
@@ -320,6 +348,13 @@ public sealed class FacultadesController(
                     usuario.Correo,
                     "activo"))
                 .ToList());
+
+    private ConflictObjectResult NombreDuplicado(string mensaje) =>
+        Conflict(new ProblemDetails
+        {
+            Title = mensaje,
+            Status = StatusCodes.Status409Conflict
+        });
 }
 
 [ApiController]
@@ -375,6 +410,15 @@ public sealed class CarrerasController(
             });
         }
 
+        var nombre = request.NombreCarrera.Trim();
+        if (await db.Carreras.AnyAsync(
+                carrera => carrera.IdFacultad == request.IdFacultad
+                    && carrera.NombreCarrera == nombre,
+                cancellationToken))
+        {
+            return NombreDuplicado("La facultad ya tiene una carrera con ese nombre.");
+        }
+
         var ids = request.IdsAsignaturas?.Distinct().ToArray() ?? [];
         if (!await AsignaturasActivasAsync(ids, cancellationToken))
         {
@@ -388,7 +432,7 @@ public sealed class CarrerasController(
         var carrera = new Carrera
         {
             IdFacultad = request.IdFacultad,
-            NombreCarrera = request.NombreCarrera.Trim(),
+            NombreCarrera = nombre,
             EstadoRegistro = EstadoRegistro.Activo
         };
         db.Carreras.Add(carrera);
@@ -428,6 +472,15 @@ public sealed class CarrerasController(
             });
         }
 
+        if (carrera.IdFacultad != request.IdFacultad)
+        {
+            return Conflict(new ProblemDetails
+            {
+                Title = "La facultad de una carrera no se puede cambiar después de crearla.",
+                Status = StatusCodes.Status409Conflict
+            });
+        }
+
         if (!await db.Facultades.AnyAsync(
                 facultad => facultad.IdFacultad == request.IdFacultad
                     && facultad.EstadoRegistro == EstadoRegistro.Activo
@@ -439,6 +492,16 @@ public sealed class CarrerasController(
                 Title = "La facultad indicada no existe o está inactiva.",
                 Status = StatusCodes.Status400BadRequest
             });
+        }
+
+        var nombre = request.NombreCarrera.Trim();
+        if (await db.Carreras.AnyAsync(
+                otra => otra.IdFacultad == carrera.IdFacultad
+                    && otra.IdCarrera != id
+                    && otra.NombreCarrera == nombre,
+                cancellationToken))
+        {
+            return NombreDuplicado("La facultad ya tiene una carrera con ese nombre.");
         }
 
         var nuevosIds = request.IdsAsignaturas?.Distinct().ToArray();
@@ -453,8 +516,7 @@ public sealed class CarrerasController(
         }
 
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        carrera.IdFacultad = request.IdFacultad;
-        carrera.NombreCarrera = request.NombreCarrera.Trim();
+        carrera.NombreCarrera = nombre;
 
         if (nuevosIds is not null)
         {
@@ -581,4 +643,11 @@ public sealed class CarrerasController(
                     "activo",
                     "activo"))
                 .ToList());
+
+    private ConflictObjectResult NombreDuplicado(string mensaje) =>
+        Conflict(new ProblemDetails
+        {
+            Title = mensaje,
+            Status = StatusCodes.Status409Conflict
+        });
 }

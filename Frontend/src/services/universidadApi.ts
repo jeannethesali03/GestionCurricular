@@ -44,7 +44,7 @@ export interface PlanEstudioApi {
   idPlan: number;
   idCarrera: number;
   nombreCarrera: string | null;
-  modalidad: 'presencial' | 'semipresencial' | 'virtual';
+  modalidad: 'presencial' | 'nopresencial' | 'semipresencial';
   cicloInicio: string;
   cicloFin: string;
   estadoPlan: string;

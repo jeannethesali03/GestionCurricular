@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, CheckCircle2, Save, BookOpen, Search, Check, Plus, Trash2 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { ModalReferencia } from '../../components/modals/ModalReferencia';
 import { ModalAlertaSalida } from '../../components/modals/ModalAlertaSalida';
+import { planesApi } from '../../services/planesApi';
 
 interface BloqueTematicaLey {
   id: string;
@@ -11,7 +12,7 @@ interface BloqueTematicaLey {
   legislacion: string;
   estrategias: string;
   filtroAsignatura: string;
-  asignaturasSeleccionadas: string[];
+  asignaturasSeleccionadas: number[];
 }
 
 export const TematicaLeyPlan: React.FC = () => {
@@ -31,22 +32,38 @@ export const TematicaLeyPlan: React.FC = () => {
   ]);
 
   const [guardadoExitoso, setGuardadoExitoso] = useState(false);
+  const [errorGuardado, setErrorGuardado] = useState('');
   const [modalReferenciarAbierto, setModalReferenciarAbierto] = useState(false);
   
   // Estado para el modal de confirmación al salir
   const [modalSalidaAbierto, setModalSalidaAbierto] = useState(false);
   const [rutaDestinoPendiente, setRutaDestinoPendiente] = useState<string | null>(null);
+  const [asignaturasPlan, setAsignaturasPlan] = useState<{
+    idAsignatura: number;
+    codigoAsignatura: string;
+    nombreAsignatura: string;
+  }[]>([]);
+
+  useEffect(() => {
+    const id = Number(planId);
+    if (!Number.isInteger(id) || id <= 0) return;
+    planesApi.obtenerDetalles(id).then((detalle) => {
+      setAsignaturasPlan(detalle.asignaturas ?? []);
+      const datos = detalle.tematicasLey ?? [];
+      if (datos.length) {
+        setBloquesTematica(datos.map((item, index) => ({
+          id: String(index),
+          tematica: item.nombre ?? '',
+          legislacion: item.legislacion ?? '',
+          estrategias: item.estrategias ?? '',
+          filtroAsignatura: '',
+          asignaturasSeleccionadas: item.asignaturas,
+        })));
+      }
+    }).catch((error: unknown) => setErrorGuardado(error instanceof Error ? error.message : 'No se pudieron cargar las temáticas de ley.'));
+  }, [planId]);
 
   if (!user) return null;
-
-  const todasLasAsignaturas = [
-    'PRG101 · Programación I',
-    'ALG101 · Álgebra Lineal',
-    'FDI101 · Fundamentos de Informática',
-    'BDD203 · Bases de Datos',
-    'IDS301 · Ingeniería de Software',
-    'ETI401 · Ética y Tecnología'
-  ];
 
   // Intercepta siempre la salida para mostrar la confirmación
   const intentarSalir = (destino: string) => {
@@ -54,10 +71,23 @@ export const TematicaLeyPlan: React.FC = () => {
     setModalSalidaAbierto(true);
   };
 
-  const handleGuardar = (e: React.FormEvent) => {
+  const handleGuardar = async (e: React.FormEvent) => {
     e.preventDefault();
-    setGuardadoExitoso(true);
-    setTimeout(() => setGuardadoExitoso(false), 4000);
+    try {
+      await planesApi.actualizarSeccion(Number(planId), 'tematica-ley', {
+        tematicaLey: bloquesTematica.map(({ tematica, legislacion, estrategias, asignaturasSeleccionadas }) => ({
+          tematica,
+          legislacion,
+          estrategias,
+          asignaturasSeleccionadas,
+        })),
+      });
+      setErrorGuardado('');
+      setGuardadoExitoso(true);
+      setTimeout(() => setGuardadoExitoso(false), 4000);
+    } catch (error) {
+      setErrorGuardado(error instanceof Error ? error.message : 'No se pudo guardar.');
+    }
   };
 
   const handleAgregarBloque = () => {
@@ -80,11 +110,15 @@ export const TematicaLeyPlan: React.FC = () => {
     }
   };
 
-  const handleActualizarCampo = (id: string, campo: keyof BloqueTematicaLey, valor: any) => {
+  const handleActualizarCampo = <K extends keyof BloqueTematicaLey>(
+    id: string,
+    campo: K,
+    valor: BloqueTematicaLey[K],
+  ) => {
     setBloquesTematica(bloquesTematica.map(b => b.id === id ? { ...b, [campo]: valor } : b));
   };
 
-  const handleVincularAsignatura = (idBloque: string, asignatura: string) => {
+  const handleVincularAsignatura = (idBloque: string, asignatura: number) => {
     setBloquesTematica(bloquesTematica.map(b => {
       if (b.id === idBloque && !b.asignaturasSeleccionadas.includes(asignatura)) {
         return {
@@ -97,7 +131,7 @@ export const TematicaLeyPlan: React.FC = () => {
     }));
   };
 
-  const handleQuitarAsignatura = (idBloque: string, asignatura: string) => {
+  const handleQuitarAsignatura = (idBloque: string, asignatura: number) => {
     setBloquesTematica(bloquesTematica.map(b => {
       if (b.id === idBloque) {
         return {
@@ -154,8 +188,15 @@ export const TematicaLeyPlan: React.FC = () => {
         <form onSubmit={handleGuardar} className="space-y-6">
           <div className="space-y-6">
             {bloquesTematica.map((bloque, index) => {
-              const disponibles = todasLasAsignaturas.filter(a => !bloque.asignaturasSeleccionadas.includes(a));
-              const filtradas = disponibles.filter(a => a.toLowerCase().includes(bloque.filtroAsignatura.toLowerCase()));
+              const disponibles = asignaturasPlan.filter(asignatura =>
+                !bloque.asignaturasSeleccionadas.includes(asignatura.idAsignatura));
+              const filtradas = disponibles.filter(asignatura =>
+                `${asignatura.codigoAsignatura} ${asignatura.nombreAsignatura}`
+                  .toLowerCase().includes(bloque.filtroAsignatura.toLowerCase()));
+              const nombreAsignatura = (idAsignatura: number) => {
+                const asignatura = asignaturasPlan.find(item => item.idAsignatura === idAsignatura);
+                return asignatura ? `${asignatura.codigoAsignatura} · ${asignatura.nombreAsignatura}` : `Asignatura ${idAsignatura}`;
+              };
 
               return (
                 <div key={bloque.id} className="bg-white rounded-2xl border border-gray-200 p-5 shadow-2xs space-y-4 relative">
@@ -207,9 +248,11 @@ export const TematicaLeyPlan: React.FC = () => {
                         onChange={(e) => {
                           const val = e.target.value;
                           handleActualizarCampo(bloque.id, 'filtroAsignatura', val);
-                          const match = disponibles.filter(a => a.toLowerCase().includes(val.toLowerCase()));
+                          const match = disponibles.filter(asignatura =>
+                            `${asignatura.codigoAsignatura} ${asignatura.nombreAsignatura}`
+                              .toLowerCase().includes(val.toLowerCase()));
                           if (val.trim() !== '' && match.length === 1) {
-                            handleVincularAsignatura(bloque.id, match[0]);
+                            handleVincularAsignatura(bloque.id, match[0].idAsignatura);
                           }
                         }}
                         placeholder="Escribe acá para buscar y vincular asignaturas..."
@@ -217,18 +260,22 @@ export const TematicaLeyPlan: React.FC = () => {
                       />
                     </div>
 
-                    {bloque.filtroAsignatura.trim() !== '' && (
+                    {asignaturasPlan.length === 0 ? (
+                      <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg p-3">
+                        Debes agregar asignaturas al plan de estudio antes de vincularlas con una temática de ley.
+                      </p>
+                    ) : bloque.filtroAsignatura.trim() !== '' && (
                       <div className="absolute left-4 right-4 z-10 bg-white border border-gray-200 rounded-xl shadow-lg mt-1 max-h-44 overflow-y-auto divide-y divide-gray-100">
                         {filtradas.length === 0 ? (
                           <div className="p-3 text-xs text-gray-400 text-center">No hay asignaturas disponibles.</div>
                         ) : (
                           filtradas.map((asig) => (
                             <div
-                              key={asig}
-                              onClick={() => handleVincularAsignatura(bloque.id, asig)}
+                              key={asig.idAsignatura}
+                              onClick={() => handleVincularAsignatura(bloque.id, asig.idAsignatura)}
                               className="p-3 text-xs hover:bg-gray-50 flex items-center justify-between cursor-pointer transition"
                             >
-                              <span className="font-semibold text-[#050758]">{asig}</span>
+                              <span className="font-semibold text-[#050758]">{asig.codigoAsignatura} · {asig.nombreAsignatura}</span>
                               <span className="text-[11px] text-[#2D5A1E] font-bold">Vincular +</span>
                             </div>
                           ))
@@ -242,7 +289,7 @@ export const TematicaLeyPlan: React.FC = () => {
                           <div key={asig} className="flex items-center justify-between text-xs text-gray-800 bg-white border border-gray-200/80 px-3 py-2 rounded-lg shadow-2xs">
                             <span className="inline-flex items-center gap-2 font-medium">
                               <Check className="w-3.5 h-3.5 text-[#2D5A1E]" />
-                              {asig}
+                              {nombreAsignatura(asig)}
                             </span>
                             <button
                               type="button"
@@ -286,7 +333,7 @@ export const TematicaLeyPlan: React.FC = () => {
 
           <div className="pt-4 border-t border-gray-100 flex flex-col sm:flex-row items-center justify-between gap-4">
             <p className="text-xs text-gray-400">
-              {guardadoExitoso ? (
+              {errorGuardado ? errorGuardado : guardadoExitoso ? (
                 <span className="inline-flex items-center gap-1.5 text-[#2D5A1E] font-bold bg-[#8CB83C]/20 px-3 py-1.5 rounded-lg transition-all">
                   <CheckCircle2 className="w-4 h-4 text-[#4C8C23]" />
                   ¡Guardado con éxito!

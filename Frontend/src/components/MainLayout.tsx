@@ -13,6 +13,7 @@ export const MainLayout: React.FC = () => {
 
   const roleBadgeLabel: Record<UserRole, string> = {
     USUARIO: 'Usuario Estándar',
+    USUARIO_ESTANDAR: 'Usuario Estándar',
     ADMINISTRADOR: 'Administrador',
     SUPER_USUARIO: 'Superusuario',
   };
@@ -24,6 +25,7 @@ export const MainLayout: React.FC = () => {
       case 'SUPER_USUARIO':
         return <SidebarSuperUsuario />;
       case 'USUARIO':
+      case 'USUARIO_ESTANDAR':
       default:
         return <SidebarUsuario />;
     }

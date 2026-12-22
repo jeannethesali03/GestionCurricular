@@ -88,7 +88,6 @@ export const GestionFacultades: React.FC = () => {
   // Estados del Modal de Edición
   const [facultadEditando, setFacultadEditando] = useState<FacultadItem | null>(null);
   const [editNombre, setEditNombre] = useState('');
-  const [editSede, setEditSede] = useState('');
   const [editDecano, setEditDecano] = useState('');
 
   // Estado del Modal de Desactivación / Reactivación
@@ -138,19 +137,18 @@ export const GestionFacultades: React.FC = () => {
   const abrirModalEditar = (facultad: FacultadItem) => {
     setFacultadEditando(facultad);
     setEditNombre(facultad.nombre);
-    setEditSede(facultad.idSede);
     setEditDecano(facultad.decano);
   };
 
   const handleGuardarEdicion = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!facultadEditando || !editNombre.trim() || !editSede) return;
+    if (!facultadEditando || !editNombre.trim()) return;
 
     setGuardando(true);
     setError('');
     try {
       await universidadApi.actualizarFacultad(Number(facultadEditando.id), {
-        idSede: Number(editSede),
+        idSede: Number(facultadEditando.idSede),
         nombreFacultad: editNombre.trim(),
         decano: editDecano.trim(),
         descripcionFacultad: facultadEditando.descripcion,
@@ -339,7 +337,9 @@ export const GestionFacultades: React.FC = () => {
             >
               <option value="Todas">Todas las sedes</option>
               {sedes.filter((sede) => sede.estado === 'activo').map((sede) => (
-                <option key={sede.idSede} value={String(sede.idSede)}>{sede.nombreSede}</option>
+                <option key={sede.idSede} value={String(sede.idSede)}>
+                  {sede.nombreSede} (ID {sede.idSede})
+                </option>
               ))}
             </select>
           </div>
@@ -409,7 +409,9 @@ export const GestionFacultades: React.FC = () => {
                         {item.nombre}
                       </span>
                     </td>
-                    <td className="py-4 px-4 text-gray-600">{item.sede}</td>
+                    <td className="py-4 px-4 text-gray-600">
+                      {item.sede} (ID {item.idSede})
+                    </td>
                     <td className="py-4 px-4 text-gray-700">{item.decano || 'Por asignar'}</td>
                     <td className="py-4 px-4">
                       {item.estado === 'Activa' ? (
@@ -509,7 +511,9 @@ export const GestionFacultades: React.FC = () => {
                   >
                     <option value="" disabled>Selecciona una sede</option>
                     {sedes.filter((sede) => sede.estado === 'activo').map((sede) => (
-                      <option key={sede.idSede} value={String(sede.idSede)}>{sede.nombreSede}</option>
+                      <option key={sede.idSede} value={String(sede.idSede)}>
+                        {sede.nombreSede} (ID {sede.idSede})
+                      </option>
                     ))}
                   </select>
                 </div>
@@ -586,21 +590,10 @@ export const GestionFacultades: React.FC = () => {
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="space-y-1.5">
-                  <label className="block text-xs font-bold text-gray-700">
-                    Sede <span className="text-red-500">*</span>
-                  </label>
-                  <select
-                    required
-                    value={editSede}
-                    onChange={(e) => setEditSede(e.target.value)}
-                    className="w-full bg-white border border-gray-200 focus:border-[#050758] rounded-xl px-4 py-3 text-xs text-gray-800 font-medium focus:outline-none transition cursor-pointer"
-                  >
-                    {sedes.filter((sede) => sede.estado === 'activo').map((sede) => (
-                      <option key={sede.idSede} value={String(sede.idSede)}>
-                        {sede.nombreSede}
-                      </option>
-                    ))}
-                  </select>
+                  <label className="block text-xs font-bold text-gray-700">Sede de origen</label>
+                  <p className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 text-xs text-gray-600">
+                    {facultadEditando.sede} (ID {facultadEditando.idSede})
+                  </p>
                 </div>
 
                 <div className="space-y-1.5">

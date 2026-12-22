@@ -57,7 +57,7 @@ function leerSesionGuardada(): UserSession | null {
     if (/^\d+$/.test(parsed.id)
       && typeof parsed.sessionToken === 'string'
       && parsed.sessionToken.length > 0
-      && ['SUPER_USUARIO', 'ADMINISTRADOR', 'USUARIO'].includes(parsed.rol)) {
+      && ['SUPER_USUARIO', 'ADMINISTRADOR', 'USUARIO', 'USUARIO_ESTANDAR'].includes(parsed.rol)) {
       return parsed;
     }
   } catch {

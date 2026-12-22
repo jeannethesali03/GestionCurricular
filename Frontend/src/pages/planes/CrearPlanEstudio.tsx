@@ -1,8 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Info, CheckCircle2 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { universidadApi } from '../../services/universidadApi';
+import { planesApi } from '../../services/planesApi';
 
 export const CrearPlanEstudio: React.FC = () => {
   const { user } = useAuth();
@@ -13,37 +14,64 @@ export const CrearPlanEstudio: React.FC = () => {
   const esAdministrador = rolActual === 'ADMINISTRADOR';
 
   // Estados del formulario para el nuevo plan
-  const [nombreCarrera, setNombreCarrera] = useState('');
-  const [codigoPlan, setCodigoPlan] = useState('');
   const [tituloOtorgar, setTituloOtorgar] = useState('');
+  const [cicloInicioNumero, setCicloInicioNumero] = useState('1');
   const [anioInicio, setAnioInicio] = useState('2028');
+  const [cicloFinNumero, setCicloFinNumero] = useState('2');
   const [anioFinalizacion, setAnioFinalizacion] = useState('2032');
-  const [vigenciaCiclos, setVigenciaCiclos] = useState('10 ciclos');
-  const [duracionCiclo, setDuracionCiclo] = useState('20 semanas');
-  const [modalidadEntrega, setModalidadEntrega] = useState('Presencial');
+  const [modalidadEntrega, setModalidadEntrega] = useState<
+    'presencial' | 'nopresencial' | 'semipresencial'
+  >('presencial');
   
   // Superusuario puede elegir facultad; el admin tiene fija la suya
   const [facultadSeleccionada, setFacultadSeleccionada] = useState(
     user?.facultadNombre || 'Ingeniería y Tecnología'
   );
 
-  const [facultadesDisponibles, setFacultadesDisponibles] = useState<string[]>([]);
+  const [facultadesCatalogo, setFacultadesCatalogo] = useState<{ idFacultad: number; idSede: number; nombreFacultad: string }[]>([]);
+  const [sedesDisponibles, setSedesDisponibles] = useState<{ idSede: number; nombreSede: string }[]>([]);
+  const [sedeSeleccionada, setSedeSeleccionada] = useState('');
+  const [carrerasDisponibles, setCarrerasDisponibles] = useState<{ idCarrera: number; nombreCarrera: string }[]>([]);
+  const [carreraSeleccionada, setCarreraSeleccionada] = useState('');
+  const [procesando, setProcesando] = useState(false);
+  const [errorCreacion, setErrorCreacion] = useState('');
   const [errorFacultades, setErrorFacultades] = useState('');
 
   const [guardadoExitoso, setGuardadoExitoso] = useState(false);
+  const facultadesDisponibles = useMemo(() => {
+    const idSede = Number(sedeSeleccionada);
+    return facultadesCatalogo
+      .filter((facultad) => facultad.idSede === idSede)
+      .map((facultad) => facultad.nombreFacultad);
+  }, [facultadesCatalogo, sedeSeleccionada]);
 
   useEffect(() => {
     if (!user || (!esSuperUsuario && !esAdministrador)) return;
 
     let vigente = true;
-    universidadApi.listarFacultades()
-      .then((facultades) => {
+    Promise.all([
+      universidadApi.listarSedes(),
+      universidadApi.listarFacultades(),
+      universidadApi.listarCarreras(),
+    ])
+      .then(([sedes, facultades, carreras]) => {
         if (!vigente) return;
-        const nombres = facultades.map((facultad) => facultad.nombreFacultad);
-        setFacultadesDisponibles(nombres);
-        setFacultadSeleccionada((actual) =>
-          actual && nombres.includes(actual) ? actual : nombres[0] ?? '',
-        );
+        const sedesActivas = sedes.filter((sede) => sede.estado === 'activo');
+        const facultadesActivas = facultades.filter((facultad) => facultad.estado === 'activo');
+        setSedesDisponibles(sedesActivas.map((sede) => ({ idSede: sede.idSede, nombreSede: sede.nombreSede })));
+        setFacultadesCatalogo(facultadesActivas.map((facultad) => ({ idFacultad: facultad.idFacultad, idSede: facultad.idSede, nombreFacultad: facultad.nombreFacultad })));
+        if (!esSuperUsuario) {
+          const facultadActual = facultadesActivas.find((facultad) => facultad.nombreFacultad === user.facultadNombre);
+          if (facultadActual) {
+            setSedeSeleccionada(String(facultadActual.idSede));
+            setFacultadSeleccionada(facultadActual.nombreFacultad);
+            setCarrerasDisponibles(carreras.filter((carrera) => carrera.idFacultad === facultadActual.idFacultad).map((carrera) => ({ idCarrera: carrera.idCarrera, nombreCarrera: carrera.nombreCarrera })).filter((carrera) => carrera.nombreCarrera));
+          }
+          return;
+        }
+        const sedeInicial = sedesActivas[0];
+        setSedeSeleccionada(String(sedeInicial?.idSede ?? ''));
+        setFacultadSeleccionada(facultadesActivas.find((facultad) => facultad.idSede === sedeInicial?.idSede)?.nombreFacultad ?? '');
       })
       .catch((error: unknown) => {
         if (vigente) {
@@ -52,6 +80,32 @@ export const CrearPlanEstudio: React.FC = () => {
       });
     return () => { vigente = false; };
   }, [user, esSuperUsuario, esAdministrador]);
+
+  useEffect(() => {
+    if (!esSuperUsuario) return;
+    let vigente = true;
+    const idSede = Number(sedeSeleccionada);
+    const filtradas = facultadesCatalogo.filter((facultad) => facultad.idSede === idSede);
+    if (!idSede || !facultadSeleccionada) return;
+    universidadApi.listarCarreras()
+      .then((carreras) => {
+        if (!vigente) return;
+        const idFacultad = filtradas.find((facultad) => facultad.nombreFacultad === facultadSeleccionada)?.idFacultad;
+        const opciones = carreras
+          .filter((carrera) => carrera.estado === 'activo' && carrera.idFacultad === idFacultad)
+          .map((carrera) => ({ idCarrera: carrera.idCarrera, nombreCarrera: carrera.nombreCarrera }));
+        setCarrerasDisponibles(opciones);
+        setCarreraSeleccionada((actual) =>
+          opciones.some((carrera) => String(carrera.idCarrera) === actual)
+            ? actual
+            : String(opciones[0]?.idCarrera ?? '')
+        );
+      })
+      .catch(() => {
+        if (vigente) setCarrerasDisponibles([]);
+      });
+    return () => { vigente = false; };
+  }, [sedeSeleccionada, facultadSeleccionada, facultadesCatalogo, esSuperUsuario]);
 
   // Si es un usuario estándar (o no autenticado), muestra la pantalla limpia de Página no encontrada (404)
   if (!user || (!esSuperUsuario && !esAdministrador)) {
@@ -75,9 +129,30 @@ export const CrearPlanEstudio: React.FC = () => {
       );
   }
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setGuardadoExitoso(true);
+    setErrorCreacion('');
+    const idCarrera = Number(carreraSeleccionada);
+    if (!Number.isInteger(idCarrera) || idCarrera <= 0) {
+      setErrorCreacion('Selecciona una carrera para crear el plan.');
+      return;
+    }
+    setProcesando(true);
+    try {
+      await planesApi.crear({
+        idCarrera,
+        modalidad: modalidadEntrega,
+        cicloInicio: `${cicloInicioNumero}-${anioInicio}`,
+        cicloFin: `${cicloFinNumero}-${anioFinalizacion}`,
+        estadoPlan: 'borrador',
+        tituloOtorgar,
+      });
+      setGuardadoExitoso(true);
+    } catch (error) {
+      setErrorCreacion(error instanceof Error ? error.message : 'No se pudo crear el plan.');
+    } finally {
+      setProcesando(false);
+    }
   };
 
   return (
@@ -113,35 +188,31 @@ export const CrearPlanEstudio: React.FC = () => {
           </div>
 
           <div className="space-y-5">
-            {/* Nombre de la carrera */}
-            <div className="space-y-1.5">
-              <label className="block text-xs font-bold text-gray-700">
-                Nombre de la carrera <span className="text-red-500">*</span>
-              </label>
-              <input
-                type="text"
-                required
-                placeholder="Ej. Ingeniería en Inteligencia Artificial"
-                value={nombreCarrera}
-                onChange={(e) => setNombreCarrera(e.target.value)}
-                className="w-full bg-white border border-gray-200 focus:border-[#050758] rounded-xl px-4 py-3 text-xs text-gray-800 font-medium placeholder:text-gray-400 focus:outline-none transition"
-              />
-            </div>
-
-            {/* Código del plan y Facultad (Selector para superusuario, input bloqueado para admin) */}
+            {/* Sede, facultad y carrera */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="space-y-1.5">
                 <label className="block text-xs font-bold text-gray-700">
-                  Código del plan <span className="text-red-500">*</span>
+                  Sede <span className="text-red-500">*</span>
                 </label>
-                <input
-                  type="text"
+                <select
                   required
-                  placeholder="Ej. IIA-2028"
-                  value={codigoPlan}
-                  onChange={(e) => setCodigoPlan(e.target.value)}
-                  className="w-full bg-white border border-gray-200 focus:border-[#050758] rounded-xl px-4 py-3 text-xs text-gray-800 font-medium placeholder:text-gray-400 focus:outline-none transition"
-                />
+                  disabled={!esSuperUsuario || sedesDisponibles.length === 0}
+                  value={esSuperUsuario ? sedeSeleccionada : sedeSeleccionada}
+                  onChange={(e) => {
+                    const nuevaSede = e.target.value;
+                    const primeraFacultad = facultadesCatalogo.find((facultad) => facultad.idSede === Number(nuevaSede));
+                    setSedeSeleccionada(nuevaSede);
+                    setFacultadSeleccionada(primeraFacultad?.nombreFacultad ?? '');
+                    setCarrerasDisponibles([]);
+                    setCarreraSeleccionada('');
+                  }}
+                  className="w-full bg-white border border-gray-200 focus:border-[#050758] rounded-xl px-4 py-3 text-xs text-gray-800 font-medium focus:outline-none transition cursor-pointer disabled:bg-gray-50 disabled:text-gray-500"
+                >
+                  <option value="" disabled>Selecciona una sede</option>
+                  {sedesDisponibles.map((sede) => (
+                    <option key={sede.idSede} value={String(sede.idSede)}>{sede.nombreSede}</option>
+                  ))}
+                </select>
               </div>
 
               <div className="space-y-1.5">
@@ -175,6 +246,24 @@ export const CrearPlanEstudio: React.FC = () => {
               </div>
             </div>
 
+            <div className="space-y-1.5">
+              <label className="block text-xs font-bold text-gray-700">
+                Carrera <span className="text-red-500">*</span>
+              </label>
+              <select
+                required
+                disabled={carrerasDisponibles.length === 0}
+                value={carreraSeleccionada}
+                onChange={(e) => setCarreraSeleccionada(e.target.value)}
+                className="w-full bg-white border border-gray-200 focus:border-[#050758] rounded-xl px-4 py-3 text-xs text-gray-800 font-medium focus:outline-none transition cursor-pointer disabled:bg-gray-50 disabled:text-gray-500"
+              >
+                <option value="" disabled>Selecciona una carrera</option>
+                {carrerasDisponibles.map((carrera) => (
+                  <option key={carrera.idCarrera} value={String(carrera.idCarrera)}>{carrera.nombreCarrera}</option>
+                ))}
+              </select>
+            </div>
+
             {/* Título a otorgar */}
             <div className="space-y-1.5">
               <label className="block text-xs font-bold text-gray-700">
@@ -190,8 +279,16 @@ export const CrearPlanEstudio: React.FC = () => {
               />
             </div>
 
-            {/* Años de inicio y finalización */}
+            {/* Ciclo y año de inicio */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="space-y-1.5">
+                <label className="block text-xs font-bold text-gray-700">Ciclo de inicio *</label>
+                <select value={cicloInicioNumero} onChange={(e) => setCicloInicioNumero(e.target.value)}
+                  className="w-full bg-white border border-gray-200 focus:border-[#050758] rounded-xl px-4 py-3 text-xs text-gray-800 font-medium">
+                  <option value="1">Ciclo 1</option>
+                  <option value="2">Ciclo 2</option>
+                </select>
+              </div>
               <div className="space-y-1.5">
                 <label className="block text-xs font-bold text-gray-700">
                   Año de inicio <span className="text-red-500">*</span>
@@ -201,13 +298,23 @@ export const CrearPlanEstudio: React.FC = () => {
                   onChange={(e) => setAnioInicio(e.target.value)}
                   className="w-full bg-white border border-gray-200 focus:border-[#050758] rounded-xl px-4 py-3 text-xs text-gray-800 font-medium focus:outline-none transition cursor-pointer"
                 >
-                  <option value="2026">2026</option>
-                  <option value="2027">2027</option>
-                  <option value="2028">2028</option>
-                  <option value="2029">2029</option>
+                  {Array.from({ length: 11 }, (_, i) => 2025 + i).map((anio) => (
+                    <option key={anio} value={String(anio)}>{anio}</option>
+                  ))}
                 </select>
               </div>
+            </div>
 
+            {/* Ciclo y año de finalización */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="space-y-1.5">
+                <label className="block text-xs font-bold text-gray-700">Ciclo de finalización *</label>
+                <select value={cicloFinNumero} onChange={(e) => setCicloFinNumero(e.target.value)}
+                  className="w-full bg-white border border-gray-200 focus:border-[#050758] rounded-xl px-4 py-3 text-xs text-gray-800 font-medium">
+                  <option value="1">Ciclo 1</option>
+                  <option value="2">Ciclo 2</option>
+                </select>
+              </div>
               <div className="space-y-1.5">
                 <label className="block text-xs font-bold text-gray-700">
                   Año de finalización <span className="text-red-500">*</span>
@@ -217,42 +324,13 @@ export const CrearPlanEstudio: React.FC = () => {
                   onChange={(e) => setAnioFinalizacion(e.target.value)}
                   className="w-full bg-white border border-gray-200 focus:border-[#050758] rounded-xl px-4 py-3 text-xs text-gray-800 font-medium focus:outline-none transition cursor-pointer"
                 >
-                  <option value="2030">2030</option>
-                  <option value="2031">2031</option>
-                  <option value="2032">2032</option>
-                  <option value="2033">2033</option>
+                  {Array.from({ length: 11 }, (_, i) => 2025 + i).map((anio) => (
+                    <option key={anio} value={String(anio)}>{anio}</option>
+                  ))}
                 </select>
               </div>
             </div>
 
-            {/* Vigencia en ciclos y Duración del ciclo */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="space-y-1.5">
-                <label className="block text-xs font-bold text-gray-700">
-                  Vigencia en ciclos <span className="text-red-500">*</span>
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={vigenciaCiclos}
-                  onChange={(e) => setVigenciaCiclos(e.target.value)}
-                  className="w-full bg-white border border-gray-200 focus:border-[#050758] rounded-xl px-4 py-3 text-xs text-gray-800 font-medium focus:outline-none transition"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="block text-xs font-bold text-gray-700">
-                  Duración del ciclo <span className="text-red-500">*</span>
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={duracionCiclo}
-                  onChange={(e) => setDuracionCiclo(e.target.value)}
-                  className="w-full bg-white border border-gray-200 focus:border-[#050758] rounded-xl px-4 py-3 text-xs text-gray-800 font-medium focus:outline-none transition"
-                />
-              </div>
-            </div>
 
             {/* Modalidad de entrega */}
             <div className="space-y-1.5">
@@ -261,12 +339,14 @@ export const CrearPlanEstudio: React.FC = () => {
               </label>
               <select
                 value={modalidadEntrega}
-                onChange={(e) => setModalidadEntrega(e.target.value)}
+                onChange={(e) => setModalidadEntrega(
+                  e.target.value as 'presencial' | 'nopresencial' | 'semipresencial'
+                )}
                 className="w-full bg-white border border-gray-200 focus:border-[#050758] rounded-xl px-4 py-3 text-xs text-gray-800 font-medium focus:outline-none transition cursor-pointer"
               >
-                <option value="Presencial">Presencial</option>
-                <option value="Virtual">Virtual</option>
-                <option value="Híbrida">Híbrida</option>
+                <option value="presencial">Presencial</option>
+                <option value="nopresencial">No Presencial</option>
+                <option value="semipresencial">Semipresencial</option>
               </select>
             </div>
           </div>
@@ -276,6 +356,12 @@ export const CrearPlanEstudio: React.FC = () => {
             <div className="bg-[#8CB83C]/20 border border-[#8CB83C]/60 text-[#2D5A1E] rounded-xl px-4 py-3 flex items-center gap-2">
               <CheckCircle2 className="w-4 h-4 text-[#4C8C23]" />
               <p className="text-xs font-bold">¡Plan de estudio creado con éxito! Puedes seguir editando o salir cuando desees.</p>
+            </div>
+          )}
+
+          {errorCreacion && (
+            <div role="alert" className="bg-red-50 border border-red-200 text-red-700 rounded-xl px-4 py-3">
+              <p className="text-xs font-bold">{errorCreacion}</p>
             </div>
           )}
 
@@ -291,7 +377,8 @@ export const CrearPlanEstudio: React.FC = () => {
 
             <button
               type="submit"
-              className="inline-flex items-center gap-2 bg-[#050758] hover:bg-[#090c7a] text-white text-xs font-bold px-6 py-3 rounded-xl shadow-sm transition cursor-pointer"
+              disabled={procesando}
+              className="inline-flex items-center gap-2 bg-[#050758] hover:bg-[#090c7a] text-white text-xs font-bold px-6 py-3 rounded-xl shadow-sm transition cursor-pointer disabled:opacity-50"
             >
               Crear plan de estudio
             </button>
@@ -303,7 +390,7 @@ export const CrearPlanEstudio: React.FC = () => {
           <div className="bg-white rounded-2xl border border-gray-200/80 p-6 shadow-[0_1px_3px_rgba(0,0,0,0.02)] space-y-3">
             <h4 className="text-sm font-bold text-gray-900">Antes de continuar</h4>
             <p className="text-xs text-gray-500 leading-relaxed">
-              Verifica el nombre y el código institucional. El código debe ser único dentro de la facultad.
+              Verifica la sede, la facultad y la carrera asociadas al plan.
             </p>
             <p className="text-xs text-gray-500 leading-relaxed">
               Podrás completar los contenidos y asignar colaboradores después de la creación.

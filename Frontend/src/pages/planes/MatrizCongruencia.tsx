@@ -1,11 +1,13 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, CheckCircle2, Save, Search, Plus, X, Info } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { ModalAlertaSalida } from '../../components/modals/ModalAlertaSalida';
+import { planesApi } from '../../services/planesApi';
 
 export interface ObjetivoCongruencia {
   id: string;
+  idObjetivoCarrera: number;
   numero: string;
   textoObjetivo: string;
   competencia: string;
@@ -18,38 +20,10 @@ export const MatrizCongruencia: React.FC = () => {
   const navigate = useNavigate();
 
   // Lista simulada de objetivos específicos (provienen de la sección 04)
-  const [objetivos, setObjetivos] = useState<ObjetivoCongruencia[]>([
-    {
-      id: '1',
-      numero: 'Objetivo específico 1',
-      textoObjetivo: 'Desarrollar soluciones de software seguras y escalables.',
-      competencia: '',
-      asignaturasSeleccionadas: ['PRG101', 'FDI101', 'IDS301'],
-    },
-    {
-      id: '2',
-      numero: 'Objetivo específico 2',
-      textoObjetivo: 'Aplicar métodos de análisis de datos para la toma de decisiones.',
-      competencia: '',
-      asignaturasSeleccionadas: [],
-    },
-    {
-      id: '3',
-      numero: 'Objetivo específico 3',
-      textoObjetivo: 'Gestionar proyectos tecnológicos con enfoque ético y responsabilidad social.',
-      competencia: '',
-      asignaturasSeleccionadas: [],
-    },
-  ]);
+  const [objetivos, setObjetivos] = useState<ObjetivoCongruencia[]>([]);
 
   // Lista general de asignaturas disponibles para vincular
-  const asignaturasDisponibles = [
-    { codigo: 'PRG101', nombre: 'Programación I' },
-    { codigo: 'FDI101', nombre: 'Fundamentos de Informática' },
-    { codigo: 'IDS301', nombre: 'Ingeniería de Software' },
-    { codigo: 'MAT101', nombre: 'Matemática Discreta' },
-    { codigo: 'BDD201', nombre: 'Bases de Datos I' },
-  ];
+  const [asignaturasDisponibles, setAsignaturasDisponibles] = useState<{ codigo: string; nombre: string }[]>([]);
 
   const [busquedaAsignatura, setBusquedaAsignatura] = useState<{ [key: string]: string }>({});
   const [asignaturaTemporal, setAsignaturaTemporal] = useState<{ [key: string]: string }>({});
@@ -58,6 +32,32 @@ export const MatrizCongruencia: React.FC = () => {
   const [guardadoExitoso, setGuardadoExitoso] = useState(false);
   const [modalSalidaAbierto, setModalSalidaAbierto] = useState(false);
   const [rutaDestinoPendiente, setRutaDestinoPendiente] = useState<string | null>(null);
+  const [errorGuardado, setErrorGuardado] = useState('');
+
+  useEffect(() => {
+    const id = Number(planId);
+    if (!Number.isInteger(id) || id <= 0) return;
+    planesApi.obtenerDetalles(id).then((detalle) => {
+      setAsignaturasDisponibles((detalle.asignaturas ?? []).map((asignatura) => ({
+        codigo: asignatura.codigoAsignatura,
+        nombre: asignatura.nombreAsignatura,
+      })));
+      const objetivosEspecificos = (detalle.objetivosCarrera ?? [])
+        .filter((objetivo) => objetivo.tipo === 'especifico');
+      setObjetivos(objetivosEspecificos.map((objetivo, index) => {
+        const matriz = objetivo.matricesCongruencia[0];
+        return {
+          id: String(objetivo.idObjetivoCarrera),
+          idObjetivoCarrera: objetivo.idObjetivoCarrera,
+          numero: `Objetivo específico ${index + 1}`,
+          textoObjetivo: objetivo.descripcionObjetivo,
+          competencia: matriz?.competenciaDiagnostico ?? '',
+          asignaturasSeleccionadas: matriz?.asignaturas.map(asignatura => asignatura.codigoAsignatura ?? '')
+            .filter(Boolean) ?? [],
+        };
+      }));
+    }).catch((error: unknown) => setErrorGuardado(error instanceof Error ? error.message : 'No se pudo cargar la matriz de congruencia.'));
+  }, [planId]);
 
   if (!user) return null;
 
@@ -108,10 +108,22 @@ export const MatrizCongruencia: React.FC = () => {
     );
   };
 
-  const handleGuardar = (e: React.FormEvent) => {
+  const handleGuardar = async (e: React.FormEvent) => {
     e.preventDefault();
-    setGuardadoExitoso(true);
-    setTimeout(() => setGuardadoExitoso(false), 4000);
+    try {
+      await planesApi.actualizarSeccion(Number(planId), 'matriz-congruencia', {
+        matrizCongruencia: objetivos.map((obj) => ({
+          idObjetivoCarrera: obj.idObjetivoCarrera,
+          competencia: obj.competencia,
+          asignaturasSeleccionadas: obj.asignaturasSeleccionadas,
+        })),
+      });
+      setErrorGuardado('');
+      setGuardadoExitoso(true);
+      setTimeout(() => setGuardadoExitoso(false), 4000);
+    } catch (error) {
+      setErrorGuardado(error instanceof Error ? error.message : 'No se pudo guardar la matriz de congruencia.');
+    }
   };
 
   return (
@@ -331,7 +343,7 @@ export const MatrizCongruencia: React.FC = () => {
 
           <div className="pt-6 border-t border-gray-100 flex flex-col sm:flex-row items-center justify-between gap-4">
             <div className="w-full sm:w-auto">
-              {guardadoExitoso ? (
+              {errorGuardado ? errorGuardado : guardadoExitoso ? (
                 <span className="inline-flex items-center gap-2 bg-[#8CB83C]/20 border border-[#8CB83C] text-[#2D5A1E] text-xs font-bold px-4 py-2 rounded-xl transition-all">
                   <CheckCircle2 className="w-4 h-4 text-[#4C8C23] shrink-0" />
                   ¡Matriz guardada con éxito!

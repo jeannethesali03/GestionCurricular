@@ -232,10 +232,6 @@ public sealed class DesactivacionesUniversidadService(
             }
         }
 
-        var restauracionesAnteriores = await db.RestauracionesJerarquia
-            .Where(item => item.TipoRaiz == tipoEntidad && item.IdRaiz == idEntidad)
-            .ToListAsync(cancellationToken);
-        db.RestauracionesJerarquia.RemoveRange(restauracionesAnteriores);
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
     }

@@ -15,6 +15,18 @@ interface AsignaturaPrograma {
   uv: number;
   seccionesCompletas: string;
   origen: string;
+  idsPrerrequisitosAsignatura: number[];
+}
+
+function calcularCantidadCiclos(cicloInicio: string, cicloFin: string): number {
+  const inicio = /^([12])-(\d{4})$/.exec(cicloInicio.trim());
+  const fin = /^([12])-(\d{4})$/.exec(cicloFin.trim());
+  if (!inicio || !fin) return 1;
+  const total = (Number(fin[2]) - Number(inicio[2])) * 2
+    + Number(fin[1])
+    - Number(inicio[1])
+    + 1;
+  return total > 0 ? total : 1;
 }
 
 export const ProgramasAsignaturaPlan: React.FC = () => {
@@ -74,6 +86,9 @@ export const ProgramasAsignaturaPlan: React.FC = () => {
 
   const resultadoActual = resultado?.clave === clave ? resultado : null;
   const planActual = resultadoActual?.plan ?? null;
+  const cantidadCiclos = planActual
+    ? calcularCantidadCiclos(planActual.cicloInicio, planActual.cicloFin)
+    : 1;
   const materiasVinculadas: AsignaturaPrograma[] = (planActual?.asignaturas ?? []).map((item) => ({
     id: String(item.idAsignatura),
     codigo: item.codigoAsignatura,
@@ -83,12 +98,36 @@ export const ProgramasAsignaturaPlan: React.FC = () => {
     uv: item.unidadesValorativas,
     seccionesCompletas: `${item.seccionesCompletas}/${item.seccionesTotal} secciones completas`,
     origen: planActual?.nombreCarrera ?? '',
+    idsPrerrequisitosAsignatura: item.idsPrerrequisitosAsignatura,
   }));
   const materiasDisponibles = useMemo(() => (planActual?.opcionesAsignaturas ?? [])
     .filter((materia) => {
       const texto = `${materia.codigoAsignatura} ${materia.nombreAsignatura}`.toLocaleLowerCase();
-      return texto.includes(filtroTexto.trim().toLocaleLowerCase());
-    }), [filtroTexto, planActual]);
+      if (!texto.includes(filtroTexto.trim().toLocaleLowerCase())) return false;
+      const cicloSeleccionado = Number(numeroCiclo);
+      if (!Number.isInteger(cicloSeleccionado) || cicloSeleccionado < 1) return false;
+      const materiasCiclo = materiasVinculadas.filter((materia) =>
+        materia.numeroCiclo === cicloSeleccionado);
+      const idsMismoCiclo = new Set(materiasCiclo.map((materia) => Number(materia.id)));
+      if (materia.idsPrerrequisitosAsignatura.length === 0) {
+        return cicloSeleccionado === 1;
+      }
+      if (cicloSeleccionado === 1) return false;
+      const idsCiclosAnteriores = new Set(
+        materiasVinculadas
+          .filter((materia) => materia.numeroCiclo < cicloSeleccionado)
+          .map((materia) => Number(materia.id)),
+      );
+      const cumpleCiclosAnteriores = materia.idsPrerrequisitosAsignatura
+        .every((idPrerrequisito) => idsCiclosAnteriores.has(idPrerrequisito));
+      if (!cumpleCiclosAnteriores) return false;
+      const dependeDelMismoCiclo = materia.idsPrerrequisitosAsignatura
+        .some((idPrerrequisito) => idsMismoCiclo.has(idPrerrequisito));
+      if (dependeDelMismoCiclo) return false;
+      return !materiasVinculadas.some((materiaCiclo) =>
+        materiaCiclo.numeroCiclo === cicloSeleccionado
+        && materiaCiclo.idsPrerrequisitosAsignatura.includes(materia.idAsignatura));
+    }), [filtroTexto, planActual, numeroCiclo, materiasVinculadas]);
   const cargando = planValido && !resultadoActual;
   const errorCarga = !planValido
     ? 'El plan indicado no es válido.'
@@ -275,14 +314,16 @@ export const ProgramasAsignaturaPlan: React.FC = () => {
 
               <label className="block text-[10px] font-bold text-gray-500">
                 Ciclo
-                <input
-                  type="number"
-                  min="1"
+                <select
                   required
                   value={numeroCiclo}
                   onChange={(e) => setNumeroCiclo(e.target.value)}
                   className="mt-1 w-full text-xs bg-white border border-gray-200 rounded-xl p-3 focus:outline-none focus:border-[#050758] text-gray-800"
-                />
+                >
+                  {Array.from({ length: cantidadCiclos }, (_, index) => index + 1).map((ciclo) => (
+                    <option key={ciclo} value={String(ciclo)}>Ciclo {ciclo}</option>
+                  ))}
+                </select>
               </label>
 
               <label className="block text-[10px] font-bold text-gray-500">
@@ -291,8 +332,8 @@ export const ProgramasAsignaturaPlan: React.FC = () => {
                   type="number"
                   min="1"
                   required
-                  value={numeroOrden}
-                  onChange={(e) => setNumeroOrden(e.target.value)}
+                  readOnly
+                  value={materiasVinculadas.filter((materia) => materia.numeroCiclo === Number(numeroCiclo)).length + 1}
                   className="mt-1 w-full text-xs bg-white border border-gray-200 rounded-xl p-3 focus:outline-none focus:border-[#050758] text-gray-800"
                 />
               </label>
@@ -321,91 +362,71 @@ export const ProgramasAsignaturaPlan: React.FC = () => {
           </div>
         )}
 
-        {/* Tabla de Asignaturas Vinculadas */}
-        <div className="border border-gray-200 rounded-2xl overflow-hidden bg-white">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="bg-gray-50 border-b border-gray-200 text-[10px] font-bold text-gray-500 uppercase tracking-wider">
-                <th className="p-3.5">Asignatura</th>
-                <th className="p-3.5">Ciclo</th>
-                <th className="p-3.5">Orden</th>
-                <th className="p-3.5">UV</th>
-                <th className="p-3.5">Programa</th>
-                <th className="p-3.5 text-right">Acción</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-gray-100 text-xs text-gray-800">
-              {materiasVinculadas.length === 0 ? (
-                <tr>
-                  <td colSpan={6} className="p-6 text-center text-gray-400">
-                    {cargando ? 'Cargando asignaturas...' : 'No hay asignaturas agregadas en este plan.'}
-                  </td>
-                </tr>
-              ) : (
-                materiasVinculadas.map((mat) => (
-                  <tr key={mat.id} className="hover:bg-gray-50/50 transition">
-                    <td className="p-3.5 font-semibold text-[#050758]">{mat.codigo} · {mat.nombre}</td>
-                    <td className="p-3.5 text-gray-600">
-                      <input
-                        type="number"
-                        min="1"
-                        value={posicionesEditadas[mat.id]?.numeroCiclo ?? String(mat.numeroCiclo)}
-                        onChange={(e) => setPosicionesEditadas((actual) => ({
-                          ...actual,
-                          [mat.id]: {
-                            numeroCiclo: e.target.value,
-                            numeroOrden: actual[mat.id]?.numeroOrden ?? String(mat.numeroOrden),
-                          },
-                        }))}
-                        className="w-16 text-xs bg-white border border-gray-200 rounded-lg px-2 py-1.5 focus:outline-none focus:border-[#050758]"
-                        aria-label={`Ciclo de ${mat.nombre}`}
-                      />
-                    </td>
-                    <td className="p-3.5 text-gray-600">
-                      <input
-                        type="number"
-                        min="1"
-                        value={posicionesEditadas[mat.id]?.numeroOrden ?? String(mat.numeroOrden)}
-                        onChange={(e) => setPosicionesEditadas((actual) => ({
-                          ...actual,
-                          [mat.id]: {
-                            numeroCiclo: actual[mat.id]?.numeroCiclo ?? String(mat.numeroCiclo),
-                            numeroOrden: e.target.value,
-                          },
-                        }))}
-                        className="w-16 text-xs bg-white border border-gray-200 rounded-lg px-2 py-1.5 focus:outline-none focus:border-[#050758]"
-                        aria-label={`Orden de ${mat.nombre}`}
-                      />
-                    </td>
-                    <td className="p-3.5 text-gray-600">{mat.uv}</td>
-                    <td className="p-3.5 text-gray-500">{mat.seccionesCompletas}</td>
-                    <td className="p-3.5 text-right">
-                      <div className="inline-flex items-center justify-end">
-                        <button
-                          type="button"
-                          onClick={() => void guardarPosicion(mat)}
-                          disabled={guardando}
-                          className="text-[#050758] hover:text-[#090c7a] transition p-1.5 rounded-lg cursor-pointer inline-flex items-center justify-center disabled:opacity-50"
-                          title="Guardar ciclo y orden"
-                        >
-                          <Save className="w-4 h-4" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void handleQuitarMateria(mat.id)}
-                          disabled={guardando}
-                          className="text-gray-400 hover:text-red-600 transition p-1.5 rounded-lg cursor-pointer inline-flex items-center justify-center disabled:opacity-50"
-                          title="Quitar asignatura"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+        <div className="space-y-4">
+          {Array.from({ length: cantidadCiclos }, (_, index) => index + 1).map((ciclo) => {
+            const materiasCiclo = materiasVinculadas
+              .filter((materia) => materia.numeroCiclo === ciclo)
+              .sort((a, b) => a.numeroOrden - b.numeroOrden);
+            return (
+              <div key={ciclo} className="border border-gray-200 rounded-2xl overflow-hidden bg-white">
+                <div className="bg-gray-50 border-b border-gray-200 px-4 py-3 flex items-center justify-between">
+                  <h4 className="text-xs font-bold text-[#050758]">Ciclo {ciclo}</h4>
+                  <span className="text-[10px] text-gray-400">{materiasCiclo.length} asignaturas</span>
+                </div>
+                {materiasCiclo.length === 0 ? (
+                  <p className="px-4 py-5 text-xs text-gray-400">No hay asignaturas registradas en este ciclo.</p>
+                ) : (
+                  <div className="divide-y divide-gray-100">
+                    {materiasCiclo.map((mat) => (
+                      <div key={mat.id} className="p-3.5 grid grid-cols-1 md:grid-cols-[1fr_90px_90px_auto] gap-3 items-center text-xs">
+                        <div>
+                          <p className="font-semibold text-[#050758]">{mat.codigo} · {mat.nombre}</p>
+                          <p className="text-[10px] text-gray-400 mt-0.5">{mat.seccionesCompletas}</p>
+                        </div>
+                        <label className="text-[10px] text-gray-500">Ciclo
+                          <select
+                            value={posicionesEditadas[mat.id]?.numeroCiclo ?? String(mat.numeroCiclo)}
+                            onChange={(e) => setPosicionesEditadas((actual) => ({
+                              ...actual,
+                              [mat.id]: {
+                                numeroCiclo: e.target.value,
+                                numeroOrden: actual[mat.id]?.numeroOrden ?? String(mat.numeroOrden),
+                              },
+                            }))}
+                            className="mt-1 w-full bg-white border border-gray-200 rounded-lg px-2 py-1.5"
+                          >
+                            {Array.from({ length: cantidadCiclos }, (_, index) => index + 1).map((opcion) =>
+                              <option key={opcion} value={String(opcion)}>Ciclo {opcion}</option>)}
+                          </select>
+                        </label>
+                        <label className="text-[10px] text-gray-500">Orden
+                          <input
+                            type="number"
+                            min="1"
+                            value={posicionesEditadas[mat.id]?.numeroOrden ?? String(mat.numeroOrden)}
+                            onChange={(e) => setPosicionesEditadas((actual) => ({
+                              ...actual,
+                              [mat.id]: {
+                                numeroCiclo: actual[mat.id]?.numeroCiclo ?? String(mat.numeroCiclo),
+                                numeroOrden: e.target.value,
+                              },
+                            }))}
+                            className="mt-1 w-full bg-white border border-gray-200 rounded-lg px-2 py-1.5"
+                          />
+                        </label>
+                        <div className="flex justify-end gap-1">
+                          <button type="button" onClick={() => void guardarPosicion(mat)} disabled={guardando}
+                            className="text-[#050758] p-1.5 rounded-lg" title="Guardar posición"><Save className="w-4 h-4" /></button>
+                          <button type="button" onClick={() => void handleQuitarMateria(mat.id)} disabled={guardando}
+                            className="text-gray-400 hover:text-red-600 p-1.5 rounded-lg" title="Quitar asignatura"><Trash2 className="w-4 h-4" /></button>
+                        </div>
                       </div>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
 
         <div className="pt-4 border-t border-gray-100 flex flex-col sm:flex-row items-center justify-between gap-4">
