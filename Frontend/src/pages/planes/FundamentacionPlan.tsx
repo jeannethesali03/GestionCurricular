@@ -167,6 +167,8 @@ export const FundamentacionPlan: React.FC = () => {
 
       {/* Llamada pura al Modal de Referencias Independiente */}
       <ModalReferencia
+        planId={Number(planId)}
+        seccion="fundamentacion"
         isOpen={modalReferenciarAbierto}
         onClose={() => setModalReferenciarAbierto(false)}
       />

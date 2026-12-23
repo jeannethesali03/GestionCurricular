@@ -221,7 +221,7 @@ export const EvaluacionAprendizajesPlan: React.FC = () => {
         <span className="font-semibold text-gray-500">12 / 17</span>
       </div>
 
-      <ModalReferencia isOpen={modalReferenciarAbierto} onClose={() => setModalReferenciarAbierto(false)} />
+      <ModalReferencia planId={Number(planId)} seccion="evaluacion-aprendizajes" isOpen={modalReferenciarAbierto} onClose={() => setModalReferenciarAbierto(false)} />
 
       {/* Modal de Confirmación de Salida */}
       <ModalAlertaSalida

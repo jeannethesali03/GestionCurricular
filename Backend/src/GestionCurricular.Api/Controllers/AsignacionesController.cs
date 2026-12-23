@@ -74,6 +74,18 @@ public sealed class AsignacionesController(GestionCurricularDbContext db) : Cont
                 plan.Carrera.Facultad.NombreFacultad))
             .ToListAsync(cancellationToken);
 
+        var asignaturasPropias = await db.Asignaturas.AsNoTracking()
+            .Where(asignatura => asignatura.EstadoAsignatura == EstadoAsignatura.Activo
+                && asignatura.Facultad!.EstadoRegistro == EstadoRegistro.Activo
+                && asignatura.Facultad.Sede.EstadoRegistro == EstadoRegistro.Activo
+                && (!facultadFiltro.HasValue || asignatura.IdFacultad == facultadFiltro.Value))
+            .Select(asignatura => new AsignaturaAsignacionOpcionResponse(
+                asignatura.IdAsignatura,
+                asignatura.CodigoAsignatura,
+                asignatura.NombreAsignatura,
+                asignatura.IdFacultad!.Value,
+                asignatura.Facultad!.NombreFacultad))
+            .ToListAsync(cancellationToken);
         var relacionesAsignatura = await db.AsignaturasCarrera.AsNoTracking()
             .Where(relacion => relacion.Asignatura.EstadoAsignatura == EstadoAsignatura.Activo
                 && relacion.Carrera.EstadoRegistro == EstadoRegistro.Activo
@@ -88,8 +100,10 @@ public sealed class AsignacionesController(GestionCurricularDbContext db) : Cont
                 relacion.Carrera.IdFacultad,
                 relacion.Carrera.Facultad.NombreFacultad))
             .ToListAsync(cancellationToken);
-        var asignaturas = relacionesAsignatura
+        var asignaturas = asignaturasPropias
+            .Concat(relacionesAsignatura)
             .DistinctBy(asignatura => asignatura.IdAsignatura)
+            .OrderBy(asignatura => asignatura.NombreAsignatura)
             .ToList();
 
         return Ok(new AsignacionesOpcionesResponse(facultades, usuarios, planes, asignaturas));
@@ -173,11 +187,14 @@ public sealed class AsignacionesController(GestionCurricularDbContext db) : Cont
             var asignaturasValidas = await db.Asignaturas.AsNoTracking()
                 .Where(asignatura => idsAsignaturas.Contains(asignatura.IdAsignatura)
                     && asignatura.EstadoAsignatura == EstadoAsignatura.Activo
-                    && asignatura.Carreras.Any(relacion =>
-                        relacion.Carrera.EstadoRegistro == EstadoRegistro.Activo
-                        && relacion.Carrera.Facultad.EstadoRegistro == EstadoRegistro.Activo
-                        && relacion.Carrera.Facultad.Sede.EstadoRegistro == EstadoRegistro.Activo
-                        && (!esAdministrador || relacion.Carrera.IdFacultad == actor.IdFacultad)))
+                    && ((asignatura.Facultad!.EstadoRegistro == EstadoRegistro.Activo
+                            && asignatura.Facultad.Sede.EstadoRegistro == EstadoRegistro.Activo
+                            && (!esAdministrador || asignatura.IdFacultad == actor.IdFacultad))
+                        || asignatura.Carreras.Any(relacion =>
+                            relacion.Carrera.EstadoRegistro == EstadoRegistro.Activo
+                            && relacion.Carrera.Facultad.EstadoRegistro == EstadoRegistro.Activo
+                            && relacion.Carrera.Facultad.Sede.EstadoRegistro == EstadoRegistro.Activo
+                            && (!esAdministrador || relacion.Carrera.IdFacultad == actor.IdFacultad))))
                 .Select(asignatura => asignatura.IdAsignatura)
                 .ToListAsync(cancellationToken);
             if (asignaturasValidas.Count != idsAsignaturas.Length)

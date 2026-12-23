@@ -1,82 +1,96 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { CheckCircle2, Save, X, Trash2, Plus } from 'lucide-react';
+import { planesApi } from '../../services/planesApi';
 
-export interface ReferenciaItem {
+interface ReferenciaItem {
   id: string;
   fragmento: string;
   cita: string;
+  // Es false si el texto de la sección cambió y ya no contiene el fragmento guardado.
+  encontrado: boolean;
 }
 
 interface ModalReferenciaProps {
   isOpen: boolean;
   onClose: () => void;
-  referencias?: ReferenciaItem[];
-  onAgregar?: () => void;
-  onEliminar?: (id: string) => void;
-  onCambiar?: (id: string, campo: 'fragmento' | 'cita', valor: string) => void;
-  onGuardar?: () => void;
+  planId: number;
+  seccion: string;
 }
 
-export const ModalReferencia: React.FC<ModalReferenciaProps> = ({
-  isOpen,
-  onClose,
-  referencias: referenciasProp,
-  onAgregar,
-  onEliminar,
-  onCambiar,
-  onGuardar,
-}) => {
-  // Estado interno por si la vista no le pasa propiedades externas
-  const [referenciasInternas, setReferenciasInternas] = useState<ReferenciaItem[]>([
-    {
-      id: '1',
-      fragmento: '',
-      cita: '',
-    },
-  ]);
+let siguienteId = 1;
 
-  const referencias = referenciasProp || referenciasInternas;
+const nuevaReferencia = (fragmento = '', cita = '', encontrado = true): ReferenciaItem => ({
+  id: String(siguienteId++),
+  fragmento,
+  cita,
+  encontrado,
+});
 
-  const handleAgregarLocal = () => {
-    if (onAgregar) {
-      onAgregar();
-    } else {
-      setReferenciasInternas([
-        ...referenciasInternas,
-        { id: Date.now().toString(), fragmento: '', cita: '' },
-      ]);
-    }
-  };
+export const ModalReferencia: React.FC<ModalReferenciaProps> = ({ isOpen, onClose, planId, seccion }) => {
+  // Es null hasta cargar lo guardado. Se conserva al cerrar, para poder salir a copiar un fragmento.
+  const [referencias, setReferencias] = useState<ReferenciaItem[] | null>(null);
+  const [error, setError] = useState('');
+  const [guardando, setGuardando] = useState(false);
+  const [guardadoExitoso, setGuardadoExitoso] = useState(false);
+  const pendienteDeCargar = isOpen && referencias === null;
 
-  const handleEliminarLocal = (id: string) => {
-    if (onEliminar) {
-      onEliminar(id);
-    } else {
-      setReferenciasInternas(referenciasInternas.filter((r) => r.id !== id));
-    }
-  };
-
-  const handleCambiarLocal = (id: string, campo: 'fragmento' | 'cita', valor: string) => {
-    if (onCambiar) {
-      onCambiar(id, campo, valor);
-    } else {
-      setReferenciasInternas(
-        referenciasInternas.map((r) => (r.id === id ? { ...r, [campo]: valor } : r))
-      );
-    }
-  };
-
-  const [modalGuardadoExitoso, setModalGuardadoExitoso] = useState(false);
+  useEffect(() => {
+    if (!pendienteDeCargar) return;
+    let vigente = true;
+    planesApi.obtenerReferencias(planId, seccion)
+      .then((guardadas) => {
+        if (!vigente) return;
+        setError('');
+        setReferencias(guardadas.length > 0
+          ? guardadas.map((item) => nuevaReferencia(item.fragmento, item.cita, item.encontrado))
+          : [nuevaReferencia()]);
+      })
+      .catch((causa: unknown) => {
+        if (vigente) setError(causa instanceof Error ? causa.message : 'No se pudieron cargar las referencias.');
+      });
+    return () => { vigente = false; };
+  }, [pendienteDeCargar, planId, seccion]);
 
   if (!isOpen) return null;
 
-  const handleGuardarInterno = () => {
-    setModalGuardadoExitoso(true);
-    if (onGuardar) onGuardar();
-    setTimeout(() => {
-      setModalGuardadoExitoso(false);
-      onClose();
-    }, 1200);
+  const handleAgregar = () => setReferencias([...(referencias ?? []), nuevaReferencia()]);
+
+  const handleEliminar = (id: string) =>
+    setReferencias((referencias ?? []).filter((item) => item.id !== id));
+
+  const handleCambiar = (id: string, campo: 'fragmento' | 'cita', valor: string) =>
+    setReferencias((referencias ?? []).map((item) => (item.id === id
+      ? { ...item, [campo]: valor, encontrado: campo === 'fragmento' || item.encontrado }
+      : item)));
+
+  const handleGuardar = async () => {
+    if (!referencias) return;
+    const conContenido = referencias.filter((item) => item.fragmento.trim() || item.cita.trim());
+    if (conContenido.some((item) => !item.fragmento.trim() || !item.cita.trim())) {
+      setError('Completa el fragmento del texto y la cita en cada referencia.');
+      return;
+    }
+
+    // Sin las vacías, el número que indica un error coincide con el de la pantalla.
+    setReferencias(conContenido.length > 0 ? conContenido : [nuevaReferencia()]);
+    setError('');
+    setGuardando(true);
+    try {
+      await planesApi.actualizarReferencias(
+        planId,
+        seccion,
+        conContenido.map(({ fragmento, cita }) => ({ fragmento: fragmento.trim(), cita: cita.trim() })),
+      );
+      setGuardadoExitoso(true);
+      setTimeout(() => {
+        setGuardadoExitoso(false);
+        onClose();
+      }, 1200);
+    } catch (causa) {
+      setError(causa instanceof Error ? causa.message : 'No se pudieron guardar las referencias.');
+    } finally {
+      setGuardando(false);
+    }
   };
 
   return (
@@ -102,15 +116,12 @@ export const ModalReferencia: React.FC<ModalReferenciaProps> = ({
 
         {/* Contenido del Modal */}
         <div className="p-8 overflow-y-auto space-y-6 bg-gray-50/50 flex-1">
-          {modalGuardadoExitoso && (
-            <div className="bg-[#8CB83C]/20 border border-[#8CB83C] text-[#2D5A1E] rounded-xl px-4 py-3 flex items-center gap-3">
-              <CheckCircle2 className="w-4 h-4 text-[#4C8C23]" />
-              <p className="text-xs font-bold">¡Referencias guardadas con éxito!</p>
-            </div>
+          {pendienteDeCargar && !error && (
+            <p className="text-xs text-gray-500">Cargando referencias...</p>
           )}
 
           {/* Lista de Referencias */}
-          {referencias.map((ref, index) => (
+          {referencias?.map((ref, index) => (
             <div
               key={ref.id}
               className="bg-white rounded-2xl border border-gray-200/80 p-5 shadow-[0_1px_3px_rgba(0,0,0,0.02)] space-y-4 relative"
@@ -122,7 +133,7 @@ export const ModalReferencia: React.FC<ModalReferenciaProps> = ({
                 </span>
                 <button
                   type="button"
-                  onClick={() => handleEliminarLocal(ref.id)}
+                  onClick={() => handleEliminar(ref.id)}
                   className="text-gray-400 hover:text-red-600 transition p-1 cursor-pointer"
                   title="Eliminar referencia"
                 >
@@ -138,10 +149,15 @@ export const ModalReferencia: React.FC<ModalReferenciaProps> = ({
                 <textarea
                   rows={2}
                   value={ref.fragmento}
-                  onChange={(e) => handleCambiarLocal(ref.id, 'fragmento', e.target.value)}
+                  onChange={(e) => handleCambiar(ref.id, 'fragmento', e.target.value)}
                   placeholder="Escriba o pegue el fragmento..."
                   className="w-full text-xs text-gray-800 bg-transparent focus:outline-none resize-none leading-relaxed"
                 />
+                {!ref.encontrado && (
+                  <p role="alert" className="text-xs font-bold text-red-700 mt-1">
+                    Este fragmento ya no está escrito en la sección. Corríjalo o elimine la referencia.
+                  </p>
+                )}
               </div>
 
               {/* Ingresar Cita */}
@@ -152,7 +168,7 @@ export const ModalReferencia: React.FC<ModalReferenciaProps> = ({
                 <input
                   type="text"
                   value={ref.cita}
-                  onChange={(e) => handleCambiarLocal(ref.id, 'cita', e.target.value)}
+                  onChange={(e) => handleCambiar(ref.id, 'cita', e.target.value)}
                   placeholder="Ej. Gaviria, T. (2021). El futuro del trabajo..."
                   className="w-full text-xs text-gray-800 bg-transparent focus:outline-none"
                 />
@@ -164,8 +180,9 @@ export const ModalReferencia: React.FC<ModalReferenciaProps> = ({
           <div>
             <button
               type="button"
-              onClick={handleAgregarLocal}
-              className="inline-flex items-center gap-2 bg-white border border-gray-300 hover:border-[#050758] text-[#050758] text-xs font-bold px-4 py-2.5 rounded-xl shadow-xs transition cursor-pointer"
+              onClick={handleAgregar}
+              disabled={!referencias}
+              className="inline-flex items-center gap-2 bg-white border border-gray-300 hover:border-[#050758] text-[#050758] text-xs font-bold px-4 py-2.5 rounded-xl shadow-xs transition cursor-pointer disabled:opacity-50"
             >
               <Plus className="w-4 h-4" />
               Agregar referencia
@@ -176,16 +193,26 @@ export const ModalReferencia: React.FC<ModalReferenciaProps> = ({
         {/* Pie del Modal */}
         <div className="px-8 py-5 border-t border-gray-100 bg-white flex flex-col sm:flex-row items-center justify-between gap-4">
           <p className="text-xs text-gray-400">
-            Cambios sin guardar · visibles en esta versión de trabajo
+            {guardadoExitoso ? (
+              <span className="inline-flex items-center gap-1.5 text-[#2D5A1E] font-bold bg-[#8CB83C]/20 px-3 py-1.5 rounded-lg transition-all">
+                <CheckCircle2 className="w-4 h-4 text-[#4C8C23]" />
+                ¡Referencias guardadas con éxito!
+              </span>
+            ) : error ? (
+              <span role="alert" className="font-bold text-red-700">{error}</span>
+            ) : (
+              'Cambios sin guardar · visibles en esta versión de trabajo'
+            )}
           </p>
 
           <button
             type="button"
-            onClick={handleGuardarInterno}
-            className="inline-flex items-center gap-2 bg-[#050758] hover:bg-[#090c7a] text-white text-xs font-bold px-6 py-3 rounded-xl shadow-sm transition cursor-pointer w-full sm:w-auto justify-center"
+            onClick={() => void handleGuardar()}
+            disabled={!referencias || guardando || guardadoExitoso}
+            className="inline-flex items-center gap-2 bg-[#050758] hover:bg-[#090c7a] text-white text-xs font-bold px-6 py-3 rounded-xl shadow-sm transition cursor-pointer w-full sm:w-auto justify-center disabled:opacity-50"
           >
             <Save className="w-4 h-4" />
-            Guardar
+            {guardando ? 'Guardando...' : 'Guardar'}
           </button>
         </div>
 

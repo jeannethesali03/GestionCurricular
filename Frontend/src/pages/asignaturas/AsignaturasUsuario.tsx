@@ -1,9 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Search, Info, ArrowUpRight, Plus, ShieldCheck, Power, RotateCcw, X } from 'lucide-react';
+import { Search, Info, Plus, ShieldCheck, Eye, Edit3, Trash2, RotateCcw, X } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { universidadApi } from '../../services/universidadApi';
-import { asignaturasApi, type AsignaturaApi } from '../../services/asignaturasApi';
+import { asignaturasApi, ErrorAsignaturas, type AsignaturaApi } from '../../services/asignaturasApi';
 
 export interface AsignaturaPrograma {
   id: string;
@@ -16,8 +16,6 @@ export interface AsignaturaPrograma {
   estado: 'activo' | 'inactivo';
   asignadaPorPlan: boolean;
   asignadaDirectamente: boolean;
-  seccionesCompletas: number;
-  seccionesTotal: number;
 }
 
 export const AsignaturasUsuario: React.FC = () => {
@@ -34,7 +32,7 @@ export const AsignaturasUsuario: React.FC = () => {
   const [facultadFiltro, setFacultadFiltro] = useState('Todas');
   const [sedeFiltro, setSedeFiltro] = useState('Todas');
   const [origenFiltro, setOrigenFiltro] = useState('Todas');
-  const [incluirInactivas, setIncluirInactivas] = useState(false);
+  const [estadoFiltro, setEstadoFiltro] = useState<'Todas' | 'activo' | 'inactivo'>('Todas');
   const [recarga, setRecarga] = useState(0);
   const [asignaturaPendiente, setAsignaturaPendiente] = useState<AsignaturaPrograma | null>(null);
   const [codigoConfirmacion, setCodigoConfirmacion] = useState('');
@@ -43,6 +41,8 @@ export const AsignaturasUsuario: React.FC = () => {
   const [procesandoOperacion, setProcesandoOperacion] = useState(false);
 
   const rolActual = (user?.rol as string) || '';
+  const esAdministrador = rolActual === 'ADMINISTRADOR';
+  const esEstandar = rolActual === 'USUARIO_ESTANDAR' || rolActual === 'USUARIO';
 
   useEffect(() => {
     if (!user) return;
@@ -50,7 +50,7 @@ export const AsignaturasUsuario: React.FC = () => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- Mark the list pending before loading the current user scope.
     setCargando(true);
     setErrorAsignaturas('');
-    asignaturasApi.listar(incluirInactivas && rolActual === 'SUPER_USUARIO')
+    asignaturasApi.listar(rolActual === 'SUPER_USUARIO' || rolActual === 'ADMINISTRADOR')
       .then((datos) => {
         if (vigente) setAsignaturas(datos.map(convertirAsignatura));
       })
@@ -64,7 +64,7 @@ export const AsignaturasUsuario: React.FC = () => {
         if (vigente) setCargando(false);
       });
     return () => { vigente = false; };
-  }, [user, rolActual, incluirInactivas, recarga]);
+  }, [user, rolActual, recarga]);
 
   useEffect(() => {
     let vigente = true;
@@ -85,7 +85,7 @@ export const AsignaturasUsuario: React.FC = () => {
     return () => { vigente = false; };
   }, []);
 
-  const asignaturasFiltradas = useMemo(() => {
+  const coincidencias = useMemo(() => {
     return asignaturas.filter((item) => {
       const coincideTexto =
         item.nombre.toLowerCase().includes(busqueda.toLowerCase()) ||
@@ -106,7 +106,16 @@ export const AsignaturasUsuario: React.FC = () => {
     });
   }, [asignaturas, busqueda, facultadFiltro, sedeFiltro, origenFiltro, rolActual]);
 
-  const asignaturaPrincipal = asignaturasFiltradas[0];
+  // Las inactivas siempre quedan al final del catálogo.
+  const asignaturasFiltradas = useMemo(() => coincidencias
+    .filter((item) => estadoFiltro === 'Todas' || item.estado === estadoFiltro)
+    .sort((a, b) => Number(a.estado === 'inactivo') - Number(b.estado === 'inactivo')),
+  [coincidencias, estadoFiltro]);
+
+  const totalActivas = coincidencias.filter((item) => item.estado === 'activo').length;
+  const totalInactivas = coincidencias.length - totalActivas;
+  const totalUnidadesValorativas = coincidencias.reduce(
+    (total, item) => total + item.unidadesValorativas, 0);
 
   if (!user) return null;
 
@@ -131,17 +140,32 @@ export const AsignaturasUsuario: React.FC = () => {
 
   const encabezado = obtenerEncabezado();
 
-  const solicitarDesactivacion = async (asignatura: AsignaturaPrograma) => {
+  const abrirDesactivacion = (asignatura: AsignaturaPrograma) => {
     setAsignaturaPendiente(asignatura);
     setCodigoConfirmacion('');
     setErrorOperacion('');
     setMensajeCodigo('');
+  };
+
+  const cerrarDesactivacion = () => {
+    setAsignaturaPendiente(null);
+    setErrorOperacion('');
+  };
+
+  const solicitarCodigo = async () => {
+    if (!asignaturaPendiente) return;
+    setErrorOperacion('');
     setProcesandoOperacion(true);
     try {
-      await asignaturasApi.solicitarCodigoDesactivacion(Number(asignatura.id));
+      await asignaturasApi.solicitarCodigoDesactivacion(Number(asignaturaPendiente.id));
       setMensajeCodigo('Se envió un código de 6 dígitos a tu correo. Vence en 10 minutos.');
     } catch (error) {
-      setErrorOperacion(error instanceof Error ? error.message : 'No se pudo enviar el código.');
+      if (error instanceof ErrorAsignaturas && error.status === 429) {
+        // El código anterior sigue vigente: se puede usar aunque se haya cerrado esta ventana.
+        setMensajeCodigo('Ya tienes un código vigente en tu correo. Ingrésalo para continuar.');
+      } else {
+        setErrorOperacion(error instanceof Error ? error.message : 'No se pudo enviar el código.');
+      }
     } finally {
       setProcesandoOperacion(false);
     }
@@ -219,29 +243,29 @@ export const AsignaturasUsuario: React.FC = () => {
             {asignaturasFiltradas.length}
           </p>
           <p className="text-xs font-bold text-gray-800 mt-3">
-            {rolActual === 'USUARIO_ESTANDAR' || rolActual === 'USUARIO' ? 'Asignaturas a tu cargo' : 'Asignaturas registradas'}
+            {rolActual === 'USUARIO_ESTANDAR' || rolActual === 'USUARIO' ? 'Asignaturas a tu cargo' : esAdministrador ? 'Asignaturas registradas en tu facultad' : 'Asignaturas registradas'}
           </p>
         </div>
 
         <div className="bg-white rounded-2xl border border-gray-200/80 p-6 shadow-[0_1px_3px_rgba(0,0,0,0.02)]">
           <p className="text-3xl font-extrabold text-[#050758]">
-            {facultadFiltro === 'Todas' ? facultadesDisponibles.length : 1}
+            {esAdministrador || facultadFiltro !== 'Todas' ? 1 : facultadesDisponibles.length}
           </p>
           <p className="text-xs font-bold text-gray-800 mt-3">
-            {facultadFiltro === 'Todas' ? 'Facultades en sistema' : `Facultad de ${facultadFiltro}`}
+            {esAdministrador
+              ? user.facultadNombre || 'Tu facultad'
+              : facultadFiltro === 'Todas' ? 'Facultades en sistema' : `Facultad de ${facultadFiltro}`}
           </p>
         </div>
 
         <div className="bg-white rounded-2xl border border-gray-200/80 p-6 shadow-[0_1px_3px_rgba(0,0,0,0.02)]">
           <p className="text-3xl font-extrabold text-[#050758]">
-            {asignaturaPrincipal
-              ? `${asignaturaPrincipal.seccionesCompletas}/${asignaturaPrincipal.seccionesTotal}`
-              : '0/0'}
+            {esEstandar ? totalUnidadesValorativas : totalActivas}
           </p>
           <p className="text-xs font-bold text-gray-800 mt-3">
-            {asignaturaPrincipal
-              ? `Secciones de ${asignaturaPrincipal.nombre}`
-              : 'Secciones de asignatura'}
+            {esEstandar
+              ? 'Unidades valorativas a tu cargo'
+              : `Asignaturas activas · ${totalInactivas} ${totalInactivas === 1 ? 'inactiva' : 'inactivas'}`}
           </p>
         </div>
       </div>
@@ -254,17 +278,6 @@ export const AsignaturasUsuario: React.FC = () => {
               <h3 className="text-lg font-bold text-gray-900">
                 {rolActual === 'USUARIO_ESTANDAR' || rolActual === 'USUARIO' ? 'Mis programas asignados' : 'Catálogo de asignaturas'}
               </h3>
-              {rolActual === 'SUPER_USUARIO' && (
-                <label className="inline-flex items-center gap-2 mt-2 text-xs text-gray-500 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={incluirInactivas}
-                    onChange={(event) => setIncluirInactivas(event.target.checked)}
-                    className="accent-[#050758]"
-                  />
-                  Mostrar asignaturas desactivadas
-                </label>
-              )}
             </div>
           <p className="text-xs text-gray-500 mt-0.5">
             Datos académicos, responsables y acceso directo a la edición de programas.
@@ -323,6 +336,21 @@ export const AsignaturasUsuario: React.FC = () => {
             </>
           )}
 
+          {!esEstandar && (
+            <div className="md:col-span-3 border border-gray-200 rounded-xl px-3.5 py-2 flex flex-col justify-center">
+              <label className="text-[10px] font-medium text-gray-400">Estado</label>
+              <select
+                value={estadoFiltro}
+                onChange={(e) => setEstadoFiltro(e.target.value as typeof estadoFiltro)}
+                className="w-full text-xs font-medium text-gray-800 bg-transparent mt-0.5 focus:outline-none cursor-pointer"
+              >
+                <option value="Todas">Todas las asignaturas</option>
+                <option value="activo">Activas</option>
+                <option value="inactivo">Inactivas</option>
+              </select>
+            </div>
+          )}
+
           {(rolActual === 'USUARIO_ESTANDAR' || rolActual === 'USUARIO') && (
             <div className="md:col-span-3 border border-gray-200 rounded-xl px-3.5 py-2 flex flex-col justify-center">
               <label className="text-[10px] font-medium text-gray-400">Origen de asignación</label>
@@ -354,19 +382,20 @@ export const AsignaturasUsuario: React.FC = () => {
                 <th className="py-3.5 px-4">Unidades</th>
                 <th className="py-3.5 px-4">Responsable</th>
                 <th className="py-3.5 px-4">Facultad</th>
-                <th className="py-3.5 px-5">Acciones</th>
+                <th className="py-3.5 px-4">Estado</th>
+                <th className="py-3.5 px-5 text-center">Acciones</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100 text-xs">
               {cargando ? (
                 <tr>
-                  <td colSpan={5} className="py-8 text-center text-gray-400">
+                  <td colSpan={6} className="py-8 text-center text-gray-400">
                     Cargando asignaturas...
                   </td>
                 </tr>
               ) : errorAsignaturas && asignaturas.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="py-8 text-center">
+                  <td colSpan={6} className="py-8 text-center">
                     <div role="alert" className="inline-block bg-red-50 border border-red-200 text-red-700 rounded-xl px-4 py-3">
                       <p className="text-xs font-bold">{errorAsignaturas}</p>
                     </div>
@@ -374,7 +403,7 @@ export const AsignaturasUsuario: React.FC = () => {
                 </tr>
               ) : asignaturasFiltradas.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="py-8 text-center text-gray-400">
+                  <td colSpan={6} className="py-8 text-center text-gray-400">
                     No hay asignaturas disponibles para mostrar.
                   </td>
                 </tr>
@@ -384,49 +413,61 @@ export const AsignaturasUsuario: React.FC = () => {
                     <td className="py-4 px-5">
                       <p className="font-bold text-gray-900">{asig.nombre}</p>
                       <p className="text-[11px] text-gray-500 mt-0.5">{asig.codigo}</p>
-                      {asig.estado === 'inactivo' && (
-                        <span className="inline-flex mt-1 text-[10px] font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded-full">
-                          Desactivada
-                        </span>
-                      )}
                     </td>
                     <td className="py-4 px-4 text-gray-600">
                       {asig.unidadesValorativas} UV
                     </td>
                     <td className="py-4 px-4 text-gray-600">{asig.responsable}</td>
                     <td className="py-4 px-4 text-gray-600">{asig.facultad}</td>
+                    <td className="py-4 px-4">
+                      {asig.estado === 'activo' ? (
+                        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700">
+                          <span className="w-2 h-2 rounded-full bg-emerald-600" />
+                          Activo
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-gray-400">
+                          <span className="w-2 h-2 rounded-full bg-gray-300" />
+                          Inactivo
+                        </span>
+                      )}
+                    </td>
                     <td className="py-4 px-5">
-                      <div className="flex items-center gap-3">
-                        {asig.estado === 'activo' ? (
+                      <div className="flex items-center justify-center gap-3">
+                        <button
+                          type="button"
+                          onClick={() => navigate(`/asignaturas/${asig.id}/ver`)}
+                          title="Ver detalles"
+                          aria-label="Ver detalles"
+                          className="text-[#050758] hover:text-[#090c7a] transition cursor-pointer p-1"
+                        >
+                          <Eye className="w-4 h-4" />
+                        </button>
+                        {asig.estado === 'activo' && (
                           <button
                             type="button"
                             onClick={() => navigate(`/asignaturas/${asig.id}`)}
-                            className="inline-flex items-center gap-1 text-[#050758] hover:underline font-semibold cursor-pointer"
+                            title="Editar asignatura"
+                            aria-label="Editar asignatura"
+                            className="text-amber-600 hover:text-amber-800 transition cursor-pointer p-1"
                           >
-                            <span>Editar programa</span>
-                            <ArrowUpRight className="w-3.5 h-3.5" />
-                          </button>
-                        ) : (
-                          <span className="text-gray-400">Edición bloqueada</span>
-                        )}
-                        {rolActual === 'SUPER_USUARIO' && asig.estado === 'activo' && (
-                          <button
-                            type="button"
-                            onClick={() => void solicitarDesactivacion(asig)}
-                            title="Desactivar asignatura"
-                            className="text-gray-400 hover:text-red-600 transition cursor-pointer"
-                          >
-                            <Power className="w-4 h-4" />
+                            <Edit3 className="w-4 h-4" />
                           </button>
                         )}
-                        {rolActual === 'SUPER_USUARIO' && asig.estado === 'inactivo' && (
+                        {rolActual === 'SUPER_USUARIO' && (
                           <button
                             type="button"
-                            onClick={() => void reactivarAsignatura(asig)}
-                            title="Reactivar asignatura"
-                            className="text-gray-400 hover:text-emerald-700 transition cursor-pointer"
+                            disabled={procesandoOperacion}
+                            onClick={() => asig.estado === 'activo'
+                              ? abrirDesactivacion(asig)
+                              : void reactivarAsignatura(asig)}
+                            title={asig.estado === 'activo' ? 'Desactivar asignatura' : 'Reactivar asignatura'}
+                            aria-label={asig.estado === 'activo' ? 'Desactivar asignatura' : 'Reactivar asignatura'}
+                            className={`${asig.estado === 'activo' ? 'text-red-500 hover:text-red-700' : 'text-emerald-600 hover:text-emerald-800'} transition cursor-pointer p-1`}
                           >
-                            <RotateCcw className="w-4 h-4" />
+                            {asig.estado === 'activo'
+                              ? <Trash2 className="w-4 h-4" />
+                              : <RotateCcw className="w-4 h-4" />}
                           </button>
                         )}
                       </div>
@@ -500,7 +541,7 @@ export const AsignaturasUsuario: React.FC = () => {
               </div>
               <button
                 type="button"
-                onClick={() => setAsignaturaPendiente(null)}
+                onClick={cerrarDesactivacion}
                 disabled={procesandoOperacion}
                 aria-label="Cerrar"
                 className="text-gray-400 hover:text-gray-700 disabled:opacity-50"
@@ -508,25 +549,31 @@ export const AsignaturasUsuario: React.FC = () => {
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="bg-emerald-50 border border-emerald-200 text-emerald-700 rounded-xl px-4 py-3">
-              <p className="text-xs font-bold">
-                {mensajeCodigo || 'Enviando el código de confirmación a tu correo...'}
+            {mensajeCodigo ? (
+              <>
+                <div className="bg-emerald-50 border border-emerald-200 text-emerald-700 rounded-xl px-4 py-3">
+                  <p className="text-xs font-bold">{mensajeCodigo}</p>
+                </div>
+                <label className="block space-y-1.5">
+                  <span className="text-xs font-bold text-gray-700">Código de 6 dígitos</span>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    pattern="[0-9]{6}"
+                    maxLength={6}
+                    required
+                    value={codigoConfirmacion}
+                    onChange={(event) => setCodigoConfirmacion(event.target.value.replace(/\D/g, ''))}
+                    className="w-full border border-gray-200 focus:border-[#050758] rounded-xl px-4 py-3 text-xs tracking-[0.3em] focus:outline-none"
+                  />
+                </label>
+              </>
+            ) : (
+              <p className="text-sm text-gray-600">
+                ¿Deseas desactivar esta asignatura? Si confirmas, te enviaremos un código a tu correo para completar la desactivación.
               </p>
-            </div>
-            <label className="block space-y-1.5">
-              <span className="text-xs font-bold text-gray-700">Código de 6 dígitos</span>
-              <input
-                type="text"
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                pattern="[0-9]{6}"
-                maxLength={6}
-                required
-                value={codigoConfirmacion}
-                onChange={(event) => setCodigoConfirmacion(event.target.value.replace(/\D/g, ''))}
-                className="w-full border border-gray-200 focus:border-[#050758] rounded-xl px-4 py-3 text-xs tracking-[0.3em] focus:outline-none"
-              />
-            </label>
+            )}
             {errorOperacion && (
               <div role="alert" className="bg-red-50 border border-red-200 text-red-700 rounded-xl px-4 py-3">
                 <p className="text-xs font-bold">{errorOperacion}</p>
@@ -535,19 +582,30 @@ export const AsignaturasUsuario: React.FC = () => {
             <div className="flex justify-end gap-3 pt-2">
               <button
                 type="button"
-                onClick={() => setAsignaturaPendiente(null)}
+                onClick={cerrarDesactivacion}
                 disabled={procesandoOperacion}
                 className="bg-white border border-gray-300 hover:bg-gray-50 text-gray-700 text-xs font-bold px-5 py-3 rounded-xl disabled:opacity-50"
               >
                 Cancelar
               </button>
-              <button
-                type="submit"
-                disabled={procesandoOperacion || !mensajeCodigo || codigoConfirmacion.length !== 6}
-                className="bg-[#050758] hover:bg-[#090c7a] text-white text-xs font-bold px-5 py-3 rounded-xl disabled:opacity-50"
-              >
-                Confirmar desactivación
-              </button>
+              {mensajeCodigo ? (
+                <button
+                  type="submit"
+                  disabled={procesandoOperacion || codigoConfirmacion.length !== 6}
+                  className="bg-[#050758] hover:bg-[#090c7a] text-white text-xs font-bold px-5 py-3 rounded-xl disabled:opacity-50"
+                >
+                  {procesandoOperacion ? 'Desactivando...' : 'Confirmar desactivación'}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => void solicitarCodigo()}
+                  disabled={procesandoOperacion}
+                  className="bg-[#050758] hover:bg-[#090c7a] text-white text-xs font-bold px-5 py-3 rounded-xl disabled:opacity-50"
+                >
+                  {procesandoOperacion ? 'Enviando código...' : 'Sí, desactivar'}
+                </button>
+              )}
             </div>
           </form>
         </div>
@@ -568,7 +626,5 @@ function convertirAsignatura(asignatura: AsignaturaApi): AsignaturaPrograma {
     estado: asignatura.estado,
     asignadaPorPlan: asignatura.asignadaPorPlan,
     asignadaDirectamente: asignatura.asignadaDirectamente,
-    seccionesCompletas: asignatura.seccionesCompletas,
-    seccionesTotal: asignatura.seccionesTotal,
   };
 }

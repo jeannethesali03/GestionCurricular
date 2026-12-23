@@ -23,6 +23,9 @@ public class Asignatura
     [Column("id_asignatura")]
     public int IdAsignatura { get; set; }
 
+    [Column("id_facultad")]
+    public int? IdFacultad { get; set; }
+
     [Required, MaxLength(100)]
     [Column("nombre_asignatura")]
     public string NombreAsignatura { get; set; } = null!;
@@ -47,8 +50,8 @@ public class Asignatura
     [Column("duracion_ciclo_semana")]
     public int DuracionCicloSemana { get; set; }
 
-    [Column("duracion_hora_clase")]
-    public int DuracionHoraClase { get; set; }
+    [Column("duracion_hora_clase", TypeName = "decimal(5,2)")]
+    public decimal DuracionHoraClase { get; set; }
 
     [Column("unidades_valorativas")]
     public int UnidadesValorativas { get; set; }
@@ -68,6 +71,7 @@ public class Asignatura
     [Column("evaluacion", TypeName = "mediumtext")]
     public string? Evaluacion { get; set; }
 
+    public Facultad? Facultad { get; set; }
     public ICollection<AsignaturaCarrera> Carreras { get; set; } = [];
     public ICollection<UsuarioParticipanteAsignatura> UsuariosParticipantes { get; set; } = [];
     public ICollection<UnidadDidactica> UnidadesDidacticas { get; set; } = [];

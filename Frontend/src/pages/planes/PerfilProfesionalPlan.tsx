@@ -241,6 +241,8 @@ export const PerfilProfesionalPlan: React.FC = () => {
       </div>
 
       <ModalReferencia
+        planId={Number(planId)}
+        seccion="perfil-profesional"
         isOpen={modalReferenciarAbierto}
         onClose={() => setModalReferenciarAbierto(false)}
       />

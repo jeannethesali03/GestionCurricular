@@ -489,6 +489,8 @@ export const ProgramacionActividades: React.FC = () => {
       </div>
 
       <ModalReferencia
+        planId={Number(planId)}
+        seccion="programacion-actividades"
         isOpen={modalReferenciarAbierto}
         onClose={() => setModalReferenciarAbierto(false)}
       />

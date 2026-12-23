@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Authorization;
 using GestionCurricular.Api.Services;
 using System.Security.Claims;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Globalization;
 
 namespace GestionCurricular.Api.Controllers;
@@ -64,16 +65,17 @@ public sealed class PlanesEstudioController(
         }
 
         var idsAsignaturasPlan = plan.Asignaturas.Select(item => item.IdAsignatura).ToArray();
-        var asignaturasFacultad = await db.AsignaturasCarrera.AsNoTracking()
-            .Where(relacion => relacion.Carrera.IdFacultad == plan.Carrera.IdFacultad
-                && relacion.Asignatura.EstadoAsignatura == EstadoAsignatura.Activo)
-            .Select(relacion => new
+        var asignaturasFacultad = await db.Asignaturas.AsNoTracking()
+            .Where(asignatura => asignatura.EstadoAsignatura == EstadoAsignatura.Activo
+                && (asignatura.IdFacultad == plan.Carrera.IdFacultad
+                    || asignatura.Carreras.Any(relacion =>
+                        relacion.Carrera.IdFacultad == plan.Carrera.IdFacultad)))
+            .Select(asignatura => new
             {
-                relacion.IdAsignatura,
-                relacion.Asignatura.CodigoAsignatura,
-                relacion.Asignatura.NombreAsignatura
+                asignatura.IdAsignatura,
+                asignatura.CodigoAsignatura,
+                asignatura.NombreAsignatura
             })
-            .Distinct()
             .ToListAsync(cancellationToken);
         var tematicasLey = await db.TematicasLey.AsNoTracking()
             .Where(item => item.IdPlan == id
@@ -201,9 +203,11 @@ public sealed class PlanesEstudioController(
                         })
                 }),
             referenciasBibliograficas = plan.ReferenciasBibliograficas
+                .OrderBy(item => item.IdReferenciaBibliograficaPlan)
                 .Select(item => new
                 {
                     item.IdReferenciaBibliograficaPlan,
+                    item.Seccion,
                     item.Referencia,
                     item.FragmentoTextoAsociado,
                     estado = "activo"
@@ -659,6 +663,168 @@ public sealed class PlanesEstudioController(
         return NoContent();
     }
 
+    [HttpGet("{id:int}/referencias/{vista}")]
+    public async Task<IActionResult> ObtenerReferencias(
+        int id,
+        string vista,
+        CancellationToken cancellationToken)
+    {
+        if (!VistasPlan.Contains(vista)) return NotFound();
+        var actor = await ObtenerUsuarioActualAsync(cancellationToken);
+        if (actor is null) return Unauthorized();
+        var plan = await db.PlanesEstudio.AsNoTracking()
+            .Include(item => item.Carrera)
+            .FirstOrDefaultAsync(item => item.IdPlan == id, cancellationToken);
+        if (plan is null || !await PuedeAccederAsync(actor, plan, cancellationToken))
+            return NotFound();
+
+        var referencias = await db.ReferenciasBibliograficasPlan.AsNoTracking()
+            .Where(item => item.IdPlan == id && item.Seccion == vista)
+            .OrderBy(item => item.IdReferenciaBibliograficaPlan)
+            .ToListAsync(cancellationToken);
+        var textos = await ObtenerTextosSeccionAsync(plan, vista, cancellationToken);
+        return Ok(referencias
+            .Select(item => new ReferenciaPlanResponse(
+                item.FragmentoTextoAsociado,
+                item.Referencia,
+                EstaEscrito(item.FragmentoTextoAsociado, textos)))
+            .ToList());
+    }
+
+    // Reemplaza las citas de una sección; las de las demás secciones no se tocan.
+    [HttpPut("{id:int}/referencias/{vista}")]
+    public async Task<IActionResult> ActualizarReferencias(
+        int id,
+        string vista,
+        IReadOnlyList<ReferenciaPlanDto> referencias,
+        CancellationToken cancellationToken)
+    {
+        if (!VistasPlan.Contains(vista)) return NotFound();
+        var actor = await ObtenerUsuarioActualAsync(cancellationToken);
+        if (actor is null) return Unauthorized();
+        var plan = await db.PlanesEstudio.AsNoTracking()
+            .Include(item => item.Carrera)
+            .FirstOrDefaultAsync(item => item.IdPlan == id, cancellationToken);
+        if (plan is null || !await PuedeAccederAsync(actor, plan, cancellationToken))
+            return NotFound();
+        if (plan.EstadoPlan == EstadoPlanEstudio.Desactivado)
+            return Conflict(new ProblemDetails { Title = "No se puede editar un plan desactivado.", Status = 409 });
+        if (referencias.Any(item => string.IsNullOrWhiteSpace(item.Fragmento) || string.IsNullOrWhiteSpace(item.Cita)))
+            return BadRequest(new ProblemDetails { Title = "Cada referencia debe tener el fragmento del texto y la cita.", Status = 400 });
+
+        var textos = await ObtenerTextosSeccionAsync(plan, vista, cancellationToken);
+        for (var i = 0; i < referencias.Count; i++)
+        {
+            if (!EstaEscrito(referencias[i].Fragmento, textos))
+                return BadRequest(new ProblemDetails
+                {
+                    Title = $"El fragmento de la referencia {i + 1} no está escrito en esta sección. Cópialo tal como aparece y, si el texto es nuevo, guarda primero la sección.",
+                    Status = 400
+                });
+        }
+
+        var actuales = await db.ReferenciasBibliograficasPlan
+            .Where(item => item.IdPlan == id && item.Seccion == vista)
+            .ToListAsync(cancellationToken);
+        db.ReferenciasBibliograficasPlan.RemoveRange(actuales);
+        db.ReferenciasBibliograficasPlan.AddRange(referencias.Select(item => new ReferenciaBibliograficaPlan
+        {
+            IdPlan = id,
+            Seccion = vista,
+            FragmentoTextoAsociado = item.Fragmento.Trim(),
+            Referencia = item.Cita.Trim()
+        }));
+        await db.SaveChangesAsync(cancellationToken);
+        return NoContent();
+    }
+
+    // Se ignoran las diferencias de espacios y saltos de línea; lo demás debe coincidir.
+    private static bool EstaEscrito(string fragmento, IEnumerable<string?> textos)
+    {
+        var buscado = UnificarEspacios(fragmento);
+        return textos.Any(texto => texto is not null
+            && UnificarEspacios(texto).Contains(buscado, StringComparison.Ordinal));
+    }
+
+    private static string UnificarEspacios(string texto) =>
+        Regex.Replace(texto.Normalize(), @"\s+", " ").Trim();
+
+    // Textos guardados que el usuario ve en cada sección del plan.
+    private async Task<IReadOnlyList<string?>> ObtenerTextosSeccionAsync(
+        PlanEstudio plan,
+        string vista,
+        CancellationToken cancellationToken)
+    {
+        var id = plan.IdPlan;
+        switch (vista)
+        {
+            case "generalidades-carrera":
+                return [plan.TituloOtorgar, plan.DuracionSemanas, plan.RequisitosIngreso];
+            case "fundamentacion":
+                return [plan.Fundamentacion];
+            case "justificacion":
+                return [plan.Justificacion];
+            case "practicas":
+                return [plan.ServicioSocialPracticasProfesionales];
+            case "estructura-curricular":
+                return [plan.AsignaturasCicloExtraordinario, plan.IngresosEquivalenciasExtranjero, plan.EquivalenciaCreditosUvs];
+            case "objetivos-carrera":
+                return await db.ObjetivosCarrera.Where(item => item.IdPlan == id)
+                    .Select(item => (string?)item.DescripcionObjetivo).ToListAsync(cancellationToken);
+            case "perfil-ingreso":
+                var ingreso = await db.PerfilesIngreso.Where(item => item.PerfilCurricular.IdPlan == id)
+                    .Select(item => new { item.Nombre, item.Descripcion }).ToListAsync(cancellationToken);
+                return ingreso.SelectMany(item => new[] { item.Nombre, item.Descripcion }).ToList();
+            case "perfil-profesional":
+                var egreso = await db.PerfilesEgreso.Where(item => item.PerfilCurricular.IdPlan == id)
+                    .Select(item => new { item.Nombre, item.Descripcion }).ToListAsync(cancellationToken);
+                return egreso.SelectMany(item => new[] { item.Nombre, item.Descripcion }).ToList();
+            case "materiales":
+                var materiales = await db.MaterialesDidacticos.Where(item => item.IdPlan == id)
+                    .Select(item => new { item.Nombre, item.Descripcion }).ToListAsync(cancellationToken);
+                return materiales.SelectMany(item => new[] { item.Nombre, item.Descripcion }).ToList();
+            case "orientaciones":
+                var orientaciones = await db.OrientacionesMetodologicas.Where(item => item.IdPlan == id)
+                    .Select(item => new { item.Nombre, item.Descripcion }).ToListAsync(cancellationToken);
+                return [plan.OrientacionMetodologicaTexto,
+                    .. orientaciones.SelectMany(item => new[] { item.Nombre, item.Descripcion })];
+            case "evaluacion-aprendizajes":
+                var evaluaciones = await db.EvaluacionesAprendizaje.Where(item => item.IdPlan == id)
+                    .Select(item => new { item.Nombre, item.Descripcion }).ToListAsync(cancellationToken);
+                return evaluaciones.SelectMany(item => new[] { item.Nombre, item.Descripcion }).ToList();
+            case "permanencia":
+                var requisitos = await db.RequisitosPermanenciaGraduacion.Where(item => item.IdPlan == id)
+                    .Select(item => new { item.Nombre, item.Descripcion }).ToListAsync(cancellationToken);
+                return [plan.RequisitosPermanenciaGraduacionTexto,
+                    .. requisitos.SelectMany(item => new[] { item.Nombre, item.Descripcion })];
+            case "tematica-ley":
+                var tematicas = await db.TematicasLey.Where(item => item.IdPlan == id)
+                    .Select(item => new { item.Nombre, item.Legislacion, item.OtrasEstrategias }).ToListAsync(cancellationToken);
+                return tematicas.SelectMany(item => new[] { item.Nombre, item.Legislacion, item.OtrasEstrategias }).ToList();
+            case "plan-absorcion":
+                var pares = await db.PlanesAbsorcion.Where(item => item.IdPlan == id)
+                    .Select(item => new { Absorbe = item.Asignatura.NombreAsignatura, Absorbida = item.AsignaturaEquivalente.NombreAsignatura })
+                    .ToListAsync(cancellationToken);
+                return [plan.PoliticasAbsorcion, plan.JustificacionAbsorcion,
+                    .. pares.SelectMany(item => new[] { item.Absorbe, item.Absorbida })];
+            case "programacion-actividades":
+                var areas = await db.ActividadesAreas.AsNoTracking().Include(item => item.Actividades)
+                    .Where(item => item.IdPlan == id).ToListAsync(cancellationToken);
+                return areas.SelectMany(area => area.Actividades
+                    .SelectMany(item => new[] { item.NombreActividad, item.ResponsableImplementacion, item.Observacion })
+                    .Prepend(area.NombreArea)).ToList();
+            case "programas-asignatura":
+                return await db.PlanesAsignaturas.Where(item => item.IdPlan == id)
+                    .Select(item => (string?)(item.Asignatura.CodigoAsignatura + " · " + item.Asignatura.NombreAsignatura))
+                    .ToListAsync(cancellationToken);
+            case "matriz-congruencia":
+                return await db.MatricesCongruencia.Where(item => item.IdPlan == id)
+                    .Select(item => (string?)item.CompetenciaDiagnostico).ToListAsync(cancellationToken);
+            default:
+                return [];
+        }
+    }
+
     private static readonly string[] VistasPlan =
     [
         "generalidades-carrera", "fundamentacion", "justificacion", "objetivos-carrera",
@@ -968,12 +1134,11 @@ public sealed class PlanesEstudioController(
             return "La asignatura que absorbe debe pertenecer al plan actual.";
         var idsNecesarios = pares.Select(item => item.Absorbida!.Value).Distinct().ToArray();
         if (idsNecesarios.Length > 0
-            && await db.AsignaturasCarrera
+            && await db.Asignaturas
                 .Where(item => idsNecesarios.Contains(item.IdAsignatura)
-                    && item.Carrera.IdFacultad == idFacultad
-                    && item.Asignatura.EstadoAsignatura == EstadoAsignatura.Activo)
-                .Select(item => item.IdAsignatura)
-                .Distinct()
+                    && item.EstadoAsignatura == EstadoAsignatura.Activo
+                    && (item.IdFacultad == idFacultad
+                        || item.Carreras.Any(relacion => relacion.Carrera.IdFacultad == idFacultad)))
                 .CountAsync(cancellationToken) != idsNecesarios.Length)
             return "Una o más asignaturas equivalentes no existen.";
 

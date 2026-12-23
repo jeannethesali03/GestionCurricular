@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Search, ShieldCheck, Plus, Edit3, RefreshCw, X } from 'lucide-react';
+import { Search, ShieldCheck, Plus, Edit3, RotateCcw, X } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { planesApi, type PlanEstudioApi } from '../../services/planesApi';
 
@@ -338,11 +338,11 @@ export const Planes: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => navigate(`/planes/${plan.id}`)}
-                          title="Modificar contenido del plan"
-                          className="inline-flex items-center gap-1 text-[#050758] hover:text-[#090c7a] font-semibold cursor-pointer p-1 rounded-lg hover:bg-gray-100 transition"
+                          title="Editar plan"
+                          aria-label="Editar plan"
+                          className="text-amber-600 hover:text-amber-800 transition cursor-pointer p-1"
                         >
                           <Edit3 className="w-4 h-4" />
-                          <span className="text-[11px]">Editar</span>
                         </button>
 
                         {/* Cambiar estado: EXCLUSIVO para SUPER_USUARIO */}
@@ -351,10 +351,10 @@ export const Planes: React.FC = () => {
                             type="button"
                             onClick={() => abrirModalEstado(plan)}
                             title="Cambiar estado del plan"
-                            className="inline-flex items-center gap-1 text-amber-700 hover:text-amber-800 font-semibold cursor-pointer p-1 rounded-lg hover:bg-amber-50 transition"
+                            aria-label="Cambiar estado del plan"
+                            className="text-emerald-600 hover:text-emerald-800 transition cursor-pointer p-1"
                           >
-                            <RefreshCw className="w-4 h-4" />
-                            <span className="text-[11px]">Estado</span>
+                            <RotateCcw className="w-4 h-4" />
                           </button>
                         )}
                       </div>

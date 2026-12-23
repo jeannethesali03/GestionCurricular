@@ -84,13 +84,14 @@ public sealed class DesactivacionesUniversidadService(
                 nombreEntidad,
                 cancellationToken);
         }
-        catch (UsuarioServiceException)
+        catch
         {
+            // Si el correo no salió (error o solicitud cancelada), el código no debe quedar vigente.
             await db.TokensAutenticacion
                 .Where(token => token.Token == tokenDesactivacion)
                 .ExecuteUpdateAsync(
                     setters => setters.SetProperty(token => token.Consumido, true),
-                    cancellationToken);
+                    CancellationToken.None);
             throw;
         }
     }
@@ -169,6 +170,7 @@ public sealed class DesactivacionesUniversidadService(
         }
 
         await DesactivarJerarquiaAsync(tipoEntidad, idEntidad, cancellationToken);
+        await InvalidarCodigosAsync(prefijo, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
     }
@@ -214,6 +216,18 @@ public sealed class DesactivacionesUniversidadService(
 
                 var tieneCarreras = await db.AsignaturasCarrera
                     .AnyAsync(relacion => relacion.IdAsignatura == idEntidad, cancellationToken);
+                if (!tieneCarreras
+                    && asignatura.IdFacultad.HasValue
+                    && !await db.Facultades.AnyAsync(
+                        facultad => facultad.IdFacultad == asignatura.IdFacultad.Value
+                            && facultad.EstadoRegistro == EstadoRegistro.Activo
+                            && facultad.Sede.EstadoRegistro == EstadoRegistro.Activo,
+                        cancellationToken))
+                {
+                    throw new UsuarioServiceException(
+                        StatusCodes.Status409Conflict,
+                        "No se puede activar una asignatura mientras su facultad esté inactiva.");
+                }
                 if (tieneCarreras
                     && !await db.AsignaturasCarrera.AnyAsync(
                         relacion => relacion.IdAsignatura == idEntidad
@@ -232,9 +246,20 @@ public sealed class DesactivacionesUniversidadService(
             }
         }
 
+        await InvalidarCodigosAsync($"{tipoEntidad}:{idEntidad}:", cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
     }
+
+    // Tras cambiar el estado de la entidad, ningún código anterior sigue siendo válido.
+    private Task<int> InvalidarCodigosAsync(string prefijo, CancellationToken cancellationToken) =>
+        db.TokensAutenticacion
+            .Where(token => token.TipoToken == TipoTokenAutenticacion.CodigoDesactivacion
+                && token.Token.StartsWith(prefijo)
+                && token.Consumido != true)
+            .ExecuteUpdateAsync(
+                setters => setters.SetProperty(token => token.Consumido, true),
+                cancellationToken);
 
     private async Task DesactivarJerarquiaAsync(
         string tipoEntidad,
@@ -269,6 +294,7 @@ public sealed class DesactivacionesUniversidadService(
                     .Select(item => item.IdCarrera)
                     .ToArrayAsync(cancellationToken);
                 await DesactivarCarrerasAsync(carreraIds, cancellationToken);
+                await DesactivarAsignaturasDeFacultadesAsync(facultadIds, cancellationToken);
                 await DesactivarUsuariosAsync(facultadIds, cancellationToken);
                 sede.EstadoRegistro = EstadoRegistro.Inactivo;
                 break;
@@ -284,6 +310,7 @@ public sealed class DesactivacionesUniversidadService(
                     .Select(item => item.IdCarrera)
                     .ToArrayAsync(cancellationToken);
                 await DesactivarCarrerasAsync(carreraIds, cancellationToken);
+                await DesactivarAsignaturasDeFacultadesAsync([idEntidad], cancellationToken);
                 await DesactivarUsuariosAsync([idEntidad], cancellationToken);
                 facultad.EstadoRegistro = EstadoRegistro.Inactivo;
                 break;
@@ -342,6 +369,21 @@ public sealed class DesactivacionesUniversidadService(
 
         var asignaturas = await db.Asignaturas
             .Where(item => asignaturaIds.Contains(item.IdAsignatura)
+                && item.EstadoAsignatura == EstadoAsignatura.Activo)
+            .ToListAsync(cancellationToken);
+        foreach (var asignatura in asignaturas)
+        {
+            asignatura.EstadoAsignatura = EstadoAsignatura.Inactivo;
+        }
+    }
+
+    private async Task DesactivarAsignaturasDeFacultadesAsync(
+        int[] idFacultades,
+        CancellationToken cancellationToken)
+    {
+        var asignaturas = await db.Asignaturas
+            .Where(item => item.IdFacultad.HasValue
+                && idFacultades.Contains(item.IdFacultad.Value)
                 && item.EstadoAsignatura == EstadoAsignatura.Activo)
             .ToListAsync(cancellationToken);
         foreach (var asignatura in asignaturas)

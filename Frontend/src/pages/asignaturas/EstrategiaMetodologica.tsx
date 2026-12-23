@@ -66,7 +66,7 @@ export const EstrategiaMetodologica: React.FC = () => {
             Estrategia metodológica
           </h2>
           <p className="text-xs text-gray-500 mt-1 font-medium">
-            {detalle.asignatura.nombreAsignatura} · {detalle.asignatura.codigoAsignatura} · {detalle.asignatura.nombreCarrera || ''} · {detalle.asignatura.nombreFacultad || ''}
+            {detalle.asignatura.nombreAsignatura} · {detalle.asignatura.codigoAsignatura}{detalle.asignatura.nombreCarrera ? ` · ${detalle.asignatura.nombreCarrera}` : ''} · {detalle.asignatura.nombreFacultad || ''}
           </p>
         </div>
 

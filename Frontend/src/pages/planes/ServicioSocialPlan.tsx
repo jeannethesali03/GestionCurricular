@@ -151,7 +151,7 @@ export const ServicioSocialPlan: React.FC = () => {
         <span className="font-semibold text-gray-500">10 / 17</span>
       </div>
 
-      <ModalReferencia isOpen={modalReferenciarAbierto} onClose={() => setModalReferenciarAbierto(false)} />
+      <ModalReferencia planId={Number(planId)} seccion="practicas" isOpen={modalReferenciarAbierto} onClose={() => setModalReferenciarAbierto(false)} />
 
       {/* Modal de Confirmación de Salida */}
       <ModalAlertaSalida

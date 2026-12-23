@@ -124,14 +124,6 @@ export const ObjetivosAsignatura: React.FC = () => {
         <span>{user.nombre} · Tu sesión</span>
       </div>
 
-      {/* Alerta de Cambios Guardados con Éxito */}
-      {guardadoExitoso && (
-        <div className="bg-[#8CB83C]/20 border border-[#8CB83C] text-[#2D5A1E] rounded-xl px-4 py-3.5 flex items-center gap-3 transition-all">
-          <CheckCircle2 className="w-5 h-5 text-[#4C8C23] shrink-0" />
-          <p className="text-xs font-bold">Cambios guardados con éxito</p>
-        </div>
-      )}
-
       {/* Contenedor Principal con Pestañas */}
       <div className="bg-white rounded-2xl border border-gray-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.02)] overflow-hidden">
         {/* Pestañas Superiores */}
@@ -251,7 +243,14 @@ export const ObjetivosAsignatura: React.FC = () => {
           {/* Pie del Formulario: Estado, Botón Salir y Botón Guardar */}
           <div className="pt-6 border-t border-gray-100 flex flex-col sm:flex-row items-center justify-between gap-4">
             <p className="text-xs text-gray-400">
-              {guardando ? 'Guardando...' : guardadoExitoso ? 'Cambios guardados con éxito' : 'Cambios sin guardar · visibles en esta versión de trabajo'}
+              {guardadoExitoso ? (
+                <span className="inline-flex items-center gap-1.5 text-[#2D5A1E] font-bold bg-[#8CB83C]/20 px-3 py-1.5 rounded-lg transition-all animate-fadeIn">
+                  <CheckCircle2 className="w-4 h-4 text-[#4C8C23]" />
+                  ¡Cambios guardados con éxito!
+                </span>
+              ) : (
+                guardando ? 'Guardando...' : 'Cambios sin guardar · visibles en esta versión de trabajo'
+              )}
             </p>
 
             <div className="flex items-center gap-3 w-full sm:w-auto justify-end">

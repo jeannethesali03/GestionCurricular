@@ -18,6 +18,7 @@ import { DetalleUsuario } from '../pages/usuarios/DetalleUsuario';
 import { AsignaturasUsuario } from '../pages/asignaturas/AsignaturasUsuario';
 import { CrearAsignatura } from '../pages/asignaturas/CrearAsignatura';
 import { DetalleAsignatura } from '../pages/asignaturas/DetalleAsignatura';
+import { VerAsignatura } from '../pages/asignaturas/VerAsignatura';
 import { ObjetivosAsignatura } from '../pages/asignaturas/ObjetivosAsignatura';
 import { GeneralidadesAsignatura } from '../pages/asignaturas/GeneralidadesAsignatura';
 import { DescripcionAsignatura } from '../pages/asignaturas/DescripcionAsignatura';
@@ -98,6 +99,7 @@ export const AppRouter: React.FC = () => {
           <Route path="/asignaturas" element={<AsignaturasUsuario />} />
           <Route path="/asignaturas/nuevo" element={<CrearAsignatura />} />
           <Route path="/asignaturas/:asignaturaId" element={<DetalleAsignatura />} />
+          <Route path="/asignaturas/:asignaturaId/ver" element={<VerAsignatura />} />
 
           {/* Subvistas de edición de asignaturas protegidas con el layout */}
           <Route element={<LayoutEdicionPlan />}>

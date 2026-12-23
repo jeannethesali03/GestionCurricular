@@ -381,7 +381,7 @@ export const TematicaLeyPlan: React.FC = () => {
         <span className="font-semibold text-gray-500">14 / 17</span>
       </div>
 
-      <ModalReferencia isOpen={modalReferenciarAbierto} onClose={() => setModalReferenciarAbierto(false)} />
+      <ModalReferencia planId={Number(planId)} seccion="tematica-ley" isOpen={modalReferenciarAbierto} onClose={() => setModalReferenciarAbierto(false)} />
 
       {/* Modal de Confirmación de Salida (Pregunta si ya guardó) */}
       <ModalAlertaSalida

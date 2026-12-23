@@ -300,6 +300,8 @@ export const GeneralidadesPlan: React.FC = () => {
 
       {/* Llamada limpia al Modal de Referencias Independiente */}
       <ModalReferencia
+        planId={Number(planId)}
+        seccion="generalidades-carrera"
         isOpen={modalReferenciarAbierto}
         onClose={() => setModalReferenciarAbierto(false)}
       />

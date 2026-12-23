@@ -152,6 +152,11 @@ public class GestionCurricularDbContext : DbContext
             .WithMany(entity => entity.Carreras)
             .HasForeignKey(entity => entity.IdFacultad)
             .OnDelete(DeleteBehavior.Restrict);
+        modelBuilder.Entity<Asignatura>()
+            .HasOne(entity => entity.Facultad)
+            .WithMany(entity => entity.Asignaturas)
+            .HasForeignKey(entity => entity.IdFacultad)
+            .OnDelete(DeleteBehavior.Restrict);
         modelBuilder.Entity<Usuario>()
             .HasOne(entity => entity.Rol)
             .WithMany(entity => entity.Usuarios)
