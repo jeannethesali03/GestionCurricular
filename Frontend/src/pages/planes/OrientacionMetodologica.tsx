@@ -293,6 +293,8 @@ export const OrientacionMetodologica: React.FC = () => {
       </div>
 
       <ModalReferencia
+        planId={Number(planId)}
+        seccion="orientaciones"
         isOpen={modalReferenciarAbierto}
         onClose={() => setModalReferenciarAbierto(false)}
       />

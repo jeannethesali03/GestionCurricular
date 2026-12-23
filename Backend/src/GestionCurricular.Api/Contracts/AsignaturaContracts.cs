@@ -5,7 +5,7 @@ namespace GestionCurricular.Api.Contracts;
 public sealed class AsignaturaRequest
 {
     [Range(1, int.MaxValue)]
-    public int? IdCarrera { get; set; }
+    public int? IdFacultad { get; set; }
 
     public int? IdPrerrequisitoAsignatura { get; set; }
 
@@ -33,8 +33,8 @@ public sealed class AsignaturaRequest
     [Range(0, int.MaxValue)]
     public int DuracionCicloSemana { get; set; }
 
-    [Range(0, int.MaxValue)]
-    public int DuracionHoraClase { get; set; }
+    [Range(0d, 999.99d)]
+    public decimal DuracionHoraClase { get; set; }
 
     [Range(0, int.MaxValue)]
     public int UnidadesValorativas { get; set; }
@@ -57,7 +57,7 @@ public sealed record AsignaturaResponse(
     int HorasSemana,
     int HorasPracticas,
     int DuracionCicloSemana,
-    int DuracionHoraClase,
+    decimal DuracionHoraClase,
     int UnidadesValorativas,
     string Modalidad,
     string Estado,
@@ -100,8 +100,8 @@ public sealed record ActualizarGeneralidadesAsignaturaRequest
     [Range(0, int.MaxValue)]
     public int DuracionCicloSemana { get; init; }
 
-    [Range(0, int.MaxValue)]
-    public int DuracionHoraClase { get; init; }
+    [Range(0d, 999.99d)]
+    public decimal DuracionHoraClase { get; init; }
 
     [Range(0, int.MaxValue)]
     public int UnidadesValorativas { get; init; }

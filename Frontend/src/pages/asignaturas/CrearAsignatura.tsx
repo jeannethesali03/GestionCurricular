@@ -1,10 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Info, CheckCircle2 } from 'lucide-react';
+import { ResultadosPrerrequisito } from '../../components/asignaturas/ResultadosPrerrequisito';
 import { useAuth } from '../../context/AuthContext';
 import { universidadApi } from '../../services/universidadApi';
-import type { CarreraApi, FacultadApi, SedeApi } from '../../services/universidadApi';
+import type { FacultadApi, SedeApi } from '../../services/universidadApi';
 import { asignaturasApi, type AsignaturaApi } from '../../services/asignaturasApi';
+import { leerDuracion, MENSAJE_DURACION_INVALIDA } from '../../utils/duracion';
 
 export const CrearAsignatura: React.FC = () => {
   const { user } = useAuth();
@@ -23,9 +25,8 @@ export const CrearAsignatura: React.FC = () => {
   const [horasTeoricas, setHorasTeoricas] = useState('3');
   const [horasPracticas, setHorasPracticas] = useState('0');
   const [duracionSemanas, setDuracionSemanas] = useState('20');
-  const [duracionClase, setDuracionClase] = useState('50 minutos');
+  const [duracionClase, setDuracionClase] = useState('');
   const [cantidadUV, setCantidadUV] = useState('4');
-  const [carreraSeleccionada, setCarreraSeleccionada] = useState('');
   const [areaFormacion, setAreaFormacion] = useState('Básicas');
   const [modalidad, setModalidad] = useState<'presencial' | 'semipresencial' | 'nopresencial'>('presencial');
 
@@ -33,7 +34,6 @@ export const CrearAsignatura: React.FC = () => {
   const [facultadSeleccionada, setFacultadSeleccionada] = useState('');
   const [sedesDisponibles, setSedesDisponibles] = useState<SedeApi[]>([]);
   const [facultadesDisponibles, setFacultadesDisponibles] = useState<FacultadApi[]>([]);
-  const [carrerasDisponibles, setCarrerasDisponibles] = useState<CarreraApi[]>([]);
   const [asignaturasDisponibles, setAsignaturasDisponibles] = useState<AsignaturaApi[]>([]);
   const [errorFacultades, setErrorFacultades] = useState('');
   const [errorPrerrequisitos, setErrorPrerrequisitos] = useState('');
@@ -52,9 +52,8 @@ export const CrearAsignatura: React.FC = () => {
     Promise.allSettled([
       universidadApi.listarSedes(),
       universidadApi.listarFacultades(),
-      universidadApi.listarCarreras(),
     ])
-      .then(([resultadoSedes, resultadoFacultades, resultadoCarreras]) => {
+      .then(([resultadoSedes, resultadoFacultades]) => {
         if (!vigente) return;
         setErrorFacultades('');
         const errores: string[] = [];
@@ -81,18 +80,6 @@ export const CrearAsignatura: React.FC = () => {
             resultadoFacultades.reason instanceof Error
               ? resultadoFacultades.reason.message
               : 'No se pudieron cargar las facultades.',
-          );
-        }
-
-        if (resultadoCarreras.status === 'fulfilled') {
-          setCarrerasDisponibles(resultadoCarreras.value
-            .filter((carrera) => carrera.estado === 'activo'));
-        } else {
-          setCarrerasDisponibles([]);
-          errores.push(
-            resultadoCarreras.reason instanceof Error
-              ? resultadoCarreras.reason.message
-              : 'No se pudieron cargar las carreras.',
           );
         }
 
@@ -163,30 +150,29 @@ export const CrearAsignatura: React.FC = () => {
   const facultadActual = facultadesDisponibles.find(
     (facultad) => facultad.idFacultad === facultadIdActual,
   );
-  const carrerasFiltradas = carrerasDisponibles.filter((carrera) =>
-    carrera.idFacultad === facultadIdActual);
   const prerrequisitosFiltrados = asignaturasDisponibles.filter((asignatura) => {
     if (asignatura.estado !== 'activo' || !facultadActual) return false;
     if (asignatura.idFacultad !== facultadActual.idFacultad) return false;
-    if (esSuperUsuario && asignatura.idSede !== sedeIdActual) return false;
-    const texto = `${asignatura.codigoAsignatura} ${asignatura.nombreAsignatura} ${asignatura.nombreFacultad ?? ''} ${asignatura.nombreSede ?? ''}`
-      .toLocaleLowerCase();
-    return texto.includes(filtroPrerrequisito.trim().toLocaleLowerCase());
+    return !esSuperUsuario || asignatura.idSede === sedeIdActual;
   });
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorGuardado('');
-    const carrera = carrerasFiltradas.find((item) => String(item.idCarrera) === carreraSeleccionada);
-    if (!carrera) {
-      setErrorGuardado('Selecciona una carrera activa para registrar la asignatura.');
+    if (!facultadActual) {
+      setErrorGuardado('Selecciona una facultad activa para registrar la asignatura.');
+      return;
+    }
+    const duracionHoraClase = leerDuracion(duracionClase);
+    if (duracionHoraClase === null) {
+      setErrorGuardado(MENSAJE_DURACION_INVALIDA);
       return;
     }
 
     setGuardando(true);
     try {
       const creado = await asignaturasApi.crear({
-        idCarrera: carrera.idCarrera,
+        idFacultad: facultadActual.idFacultad,
         idPrerrequisitoAsignatura: prerrequisito === 'Ninguno' || prerrequisito === 'Bachillerato'
           ? null
           : Number(prerrequisito),
@@ -198,7 +184,7 @@ export const CrearAsignatura: React.FC = () => {
         horasSemana: Number(horasTeoricas),
         horasPracticas: Number(horasPracticas),
         duracionCicloSemana: Number(duracionSemanas),
-        duracionHoraClase: Number.parseInt(duracionClase.replace(/\D/g, ''), 10) || 0,
+        duracionHoraClase,
         unidadesValorativas: Number(cantidadUV),
         modalidad,
         descripcionAsignatura: null,
@@ -291,7 +277,6 @@ export const CrearAsignatura: React.FC = () => {
                     onChange={(e) => {
                       setSedeSeleccionada(e.target.value);
                       setFacultadSeleccionada('');
-                      setCarreraSeleccionada('');
                       setPrerrequisito('Ninguno');
                     }}
                     className="w-full bg-white border border-gray-200 focus:border-[#050758] rounded-xl px-4 py-3 text-xs text-gray-800 font-medium focus:outline-none transition cursor-pointer"
@@ -317,7 +302,6 @@ export const CrearAsignatura: React.FC = () => {
                     value={facultadSeleccionada}
                     onChange={(e) => {
                       setFacultadSeleccionada(e.target.value);
-                      setCarreraSeleccionada('');
                       setPrerrequisito('Ninguno');
                     }}
                     className="w-full bg-white border border-gray-200 focus:border-[#050758] rounded-xl px-4 py-3 text-xs text-gray-800 font-medium focus:outline-none transition cursor-pointer"
@@ -383,19 +367,30 @@ export const CrearAsignatura: React.FC = () => {
               </div>
             </div>
 
-            {/* Prerrequisito y carrera */}
+            {/* Prerrequisito */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="space-y-1.5">
                 <label className="block text-xs font-bold text-gray-700">
                   Prerrequisito
                 </label>
-                <input
-                  type="search"
-                  value={filtroPrerrequisito}
-                  onChange={(e) => setFiltroPrerrequisito(e.target.value)}
-                  placeholder="Buscar por código, nombre o facultad"
-                  className="w-full bg-white border border-gray-200 focus:border-[#050758] rounded-xl px-4 py-3 text-xs text-gray-800 font-medium placeholder:text-gray-400 focus:outline-none transition"
-                />
+                <div className="relative">
+                  <input
+                    type="search"
+                    value={filtroPrerrequisito}
+                    onChange={(e) => setFiltroPrerrequisito(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault(); }}
+                    placeholder="Buscar por código, nombre o facultad"
+                    className="w-full bg-white border border-gray-200 focus:border-[#050758] rounded-xl px-4 py-3 text-xs text-gray-800 font-medium placeholder:text-gray-400 focus:outline-none transition"
+                  />
+                  <ResultadosPrerrequisito
+                    busqueda={filtroPrerrequisito}
+                    opciones={prerrequisitosFiltrados}
+                    onSeleccionar={(id) => {
+                      setPrerrequisito(id);
+                      setFiltroPrerrequisito('');
+                    }}
+                  />
+                </div>
                 <select
                   value={prerrequisito}
                   disabled={!facultadActual || Boolean(errorPrerrequisitos)}
@@ -411,9 +406,7 @@ export const CrearAsignatura: React.FC = () => {
                     ))}
                   {facultadActual && prerrequisitosFiltrados.length === 0 && (
                     <option value="" disabled>
-                      {filtroPrerrequisito
-                        ? 'No hay coincidencias en esta sede y facultad'
-                        : 'No hay asignaturas prerrequisito en esta sede y facultad'}
+                      No hay asignaturas prerrequisito en esta sede y facultad
                     </option>
                   )}
                 </select>
@@ -422,32 +415,6 @@ export const CrearAsignatura: React.FC = () => {
                     <p className="text-xs font-bold">{errorPrerrequisitos}</p>
                   </div>
                 )}
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="block text-xs font-bold text-gray-700">
-                  Carrera responsable <span className="text-red-500">*</span>
-                </label>
-                <select
-                  required
-                  value={carreraSeleccionada}
-                  onChange={(e) => setCarreraSeleccionada(e.target.value)}
-                  disabled={!facultadActual || carrerasFiltradas.length === 0}
-                  className="w-full bg-white border border-gray-200 focus:border-[#050758] rounded-xl px-4 py-3 text-xs text-gray-800 font-medium focus:outline-none transition cursor-pointer"
-                >
-                  <option value="">
-                    {!facultadActual
-                      ? 'Selecciona una facultad primero'
-                      : carrerasFiltradas.length === 0
-                        ? 'No hay carreras activas en esta facultad'
-                        : 'Selecciona una carrera'}
-                  </option>
-                  {carrerasFiltradas.map((carrera) => (
-                    <option key={carrera.idCarrera} value={String(carrera.idCarrera)}>
-                      {carrera.nombreCarrera}
-                    </option>
-                  ))}
-                </select>
               </div>
             </div>
 
@@ -518,9 +485,9 @@ export const CrearAsignatura: React.FC = () => {
                   Duración de la hora clase <span className="text-red-500">*</span>
                 </label>
                 <input
-                  type="number"
+                  type="text"
                   required
-                  min="0"
+                  placeholder="Ej. 1:30 o 1.5"
                   value={duracionClase}
                   onChange={(e) => setDuracionClase(e.target.value)}
                   className="w-full bg-white border border-gray-200 focus:border-[#050758] rounded-xl px-4 py-3 text-xs text-gray-800 font-medium focus:outline-none transition"

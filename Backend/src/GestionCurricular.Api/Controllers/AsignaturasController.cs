@@ -31,6 +31,7 @@ public sealed partial class AsignaturasController(
         var asignatura = await db.Asignaturas
             .AsNoTracking()
             .AsSplitQuery()
+            .Include(entity => entity.Facultad!).ThenInclude(facultad => facultad.Sede)
             .Include(entity => entity.Carreras).ThenInclude(relacion => relacion.Carrera)
                 .ThenInclude(carrera => carrera.Facultad).ThenInclude(facultad => facultad.Sede)
             .Include(entity => entity.UsuariosParticipantes).ThenInclude(relacion => relacion.Usuario)
@@ -46,8 +47,6 @@ public sealed partial class AsignaturasController(
             .Include(entity => entity.PlanesAbsorcionEquivalentes).ThenInclude(relacion => relacion.PlanEstudio)
             .Include(entity => entity.MatricesCambios)
             .Include(entity => entity.MatricesCongruencia)
-            .Include(entity => entity.Carreras).ThenInclude(relacion => relacion.Carrera)
-                .ThenInclude(carrera => carrera.Facultad).ThenInclude(facultad => facultad.Sede)
             .FirstOrDefaultAsync(entity => entity.IdAsignatura == id, cancellationToken);
 
         if (asignatura is null)
@@ -212,6 +211,7 @@ public sealed partial class AsignaturasController(
         var asignaturas = await query
             .AsSplitQuery()
             .Include(asignatura => asignatura.FuentesElectronicas)
+            .Include(asignatura => asignatura.Facultad!).ThenInclude(facultad => facultad.Sede)
             .Include(asignatura => asignatura.Carreras).ThenInclude(relacion => relacion.Carrera)
                 .ThenInclude(carrera => carrera.Facultad).ThenInclude(facultad => facultad.Sede)
             .Include(asignatura => asignatura.UsuariosParticipantes).ThenInclude(relacion => relacion.Usuario)
@@ -252,6 +252,7 @@ public sealed partial class AsignaturasController(
         var asignatura = await db.Asignaturas
             .AsNoTracking()
             .Include(entity => entity.FuentesElectronicas)
+            .Include(entity => entity.Facultad!).ThenInclude(facultad => facultad.Sede)
             .Include(entity => entity.Carreras).ThenInclude(relacion => relacion.Carrera)
                 .ThenInclude(carrera => carrera.Facultad).ThenInclude(facultad => facultad.Sede)
             .Include(entity => entity.UsuariosParticipantes).ThenInclude(relacion => relacion.Usuario)
@@ -276,12 +277,12 @@ public sealed partial class AsignaturasController(
         var usuario = await ObtenerUsuarioActualAsync(cancellationToken);
         if (usuario is null) return Unauthorized();
         if (!EsSuperUsuario(usuario) && !EsAdministrador(usuario)) return Forbid();
-        if (!request.IdCarrera.HasValue
-            || !await CarreraPermitidaAsync(usuario, request.IdCarrera.Value, cancellationToken))
+        if (!request.IdFacultad.HasValue
+            || !await FacultadPermitidaAsync(usuario, request.IdFacultad.Value, cancellationToken))
         {
             return BadRequest(new ProblemDetails
             {
-                Title = "La carrera indicada no existe, está inactiva o no pertenece a su facultad.",
+                Title = "La facultad indicada no existe, está inactiva o no es la de su cuenta.",
                 Status = StatusCodes.Status400BadRequest
             });
         }
@@ -307,9 +308,10 @@ public sealed partial class AsignaturasController(
             && !await db.Asignaturas.AnyAsync(item =>
                 item.IdAsignatura == request.IdPrerrequisitoAsignatura
                 && item.EstadoAsignatura == EstadoAsignatura.Activo
-                && item.Carreras.Any(relacion =>
-                    esSuperUsuario
-                    || relacion.Carrera.IdFacultad == usuario.IdFacultad),
+                && (esSuperUsuario
+                    || item.IdFacultad == usuario.IdFacultad
+                    || item.Carreras.Any(relacion =>
+                        relacion.Carrera.IdFacultad == usuario.IdFacultad)),
                 cancellationToken))
         {
             return BadRequest(new ProblemDetails
@@ -338,6 +340,7 @@ public sealed partial class AsignaturasController(
 
         var asignatura = new Asignatura
         {
+            IdFacultad = request.IdFacultad.Value,
             EstadoAsignatura = EstadoAsignatura.Activo
         };
         AplicarCambios(asignatura, request);
@@ -346,11 +349,6 @@ public sealed partial class AsignaturasController(
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         db.Asignaturas.Add(asignatura);
         await db.SaveChangesAsync(cancellationToken);
-        db.AsignaturasCarrera.Add(new AsignaturaCarrera
-        {
-            IdCarrera = request.IdCarrera.Value,
-            IdAsignatura = asignatura.IdAsignatura
-        });
         if (request.IdPrerrequisitoAsignatura.HasValue)
         {
             db.PrerrequisitosAsignatura.Add(new PrerrequisitoAsignatura
@@ -429,9 +427,10 @@ public sealed partial class AsignaturasController(
                 item.IdAsignatura == request.IdPrerrequisitoAsignatura
                 && item.IdAsignatura != id
                 && item.EstadoAsignatura == EstadoAsignatura.Activo
-                && item.Carreras.Any(relacion =>
-                    esSuperUsuario
-                    || relacion.Carrera.IdFacultad == usuario.IdFacultad),
+                && (esSuperUsuario
+                    || item.IdFacultad == usuario.IdFacultad
+                    || item.Carreras.Any(relacion =>
+                        relacion.Carrera.IdFacultad == usuario.IdFacultad)),
                 cancellationToken))
         {
             return BadRequest(new ProblemDetails
@@ -580,6 +579,7 @@ public sealed partial class AsignaturasController(
         bool asignadaDirectamente = false)
     {
         var carrera = asignatura.Carreras.FirstOrDefault()?.Carrera;
+        var facultad = asignatura.Facultad ?? carrera?.Facultad;
         var seccionesCompletas = 1
             + (string.IsNullOrWhiteSpace(asignatura.DescripcionAsignatura) ? 0 : 1)
             + (asignatura.Objetivos.Any(item => item.TipoObjetivo == TipoObjetivo.General)
@@ -616,10 +616,10 @@ public sealed partial class AsignaturasController(
             asignatura.FuentesElectronicas.FirstOrDefault()?.Referencia,
             carrera?.IdCarrera,
             carrera?.NombreCarrera,
-            carrera?.Facultad.IdFacultad,
-            carrera?.Facultad.NombreFacultad,
-            carrera?.Facultad.Sede.IdSede,
-            carrera?.Facultad.Sede.NombreSede,
+            facultad?.IdFacultad,
+            facultad?.NombreFacultad,
+            facultad?.Sede.IdSede,
+            facultad?.Sede.NombreSede,
             asignatura.UsuariosParticipantes.FirstOrDefault()?.Usuario.NombreCompleto,
             seccionesCompletas,
             7,

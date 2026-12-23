@@ -95,6 +95,11 @@ export interface PlanDetalleApi {
   [key: string]: unknown;
 }
 
+export interface ReferenciaPlanApi {
+  fragmento: string;
+  cita: string;
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API_BASE_URL}${path}`, {
     ...init,
@@ -151,5 +156,12 @@ export const planesApi = {
     request<void>(`/api/planes-estudio/${id}/secciones/${vista}`, {
       method: 'PUT',
       body: JSON.stringify(datos),
+    }),
+  obtenerReferencias: (id: number, vista: string) =>
+    request<(ReferenciaPlanApi & { encontrado: boolean })[]>(`/api/planes-estudio/${id}/referencias/${vista}`),
+  actualizarReferencias: (id: number, vista: string, referencias: ReferenciaPlanApi[]) =>
+    request<void>(`/api/planes-estudio/${id}/referencias/${vista}`, {
+      method: 'PUT',
+      body: JSON.stringify(referencias),
     }),
 };

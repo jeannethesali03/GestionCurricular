@@ -65,7 +65,7 @@ export interface AsignaturaDetalleApi {
 }
 
 export interface AsignaturaInput {
-  idCarrera: number;
+  idFacultad: number;
   idPrerrequisitoAsignatura?: number | null;
   prerrequisitoNoAsignatura?: string | null;
   nombreAsignatura: string;
@@ -89,6 +89,15 @@ export interface BloqueoAsignaturaResponse {
   nombreUsuario: string;
 }
 
+export class ErrorAsignaturas extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${API_BASE_URL}${path}`, {
     ...init,
@@ -108,7 +117,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     } catch {
       // Some responses have no JSON body.
     }
-    throw new Error(message);
+    throw new ErrorAsignaturas(message, response.status);
   }
 
   if (response.status === 204 || response.status === 202) return undefined as T;
@@ -144,7 +153,7 @@ export const asignaturasApi = {
     }),
   actualizarGeneralidades: (
     id: number,
-    datos: Omit<AsignaturaInput, 'idCarrera' | 'descripcionAsignatura' | 'estrategiaMetodologica' | 'evaluacion' | 'fuentesElectronicas'> & {
+    datos: Omit<AsignaturaInput, 'idFacultad' | 'descripcionAsignatura' | 'estrategiaMetodologica' | 'evaluacion' | 'fuentesElectronicas'> & {
       idPrerrequisitoAsignatura: number | null;
       prerrequisitoNoAsignatura: string | null;
     },

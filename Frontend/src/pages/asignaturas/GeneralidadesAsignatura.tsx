@@ -2,9 +2,11 @@ import React, { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, CheckCircle2, Info, Save } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { ResultadosPrerrequisito } from '../../components/asignaturas/ResultadosPrerrequisito';
 import { ModalAlertaSalida } from '../../components/modals/ModalAlertaSalida';
 import { asignaturasApi, type AsignaturaApi } from '../../services/asignaturasApi';
 import { useAsignaturaDetalle } from '../../hooks/useAsignaturaDetalle';
+import { formatearDuracion, leerDuracion, MENSAJE_DURACION_INVALIDA } from '../../utils/duracion';
 
 export const GeneralidadesAsignatura: React.FC = () => {
   const { asignaturaId } = useParams();
@@ -46,7 +48,7 @@ export const GeneralidadesAsignatura: React.FC = () => {
     setHorasTeoricas(String(asignatura.horasSemana));
     setHorasPracticas(String(asignatura.horasPracticas));
     setDuracionSemanas(String(asignatura.duracionCicloSemana));
-    setDuracionClase(String(asignatura.duracionHoraClase));
+    setDuracionClase(formatearDuracion(asignatura.duracionHoraClase));
     setCantidadUv(String(asignatura.unidadesValorativas));
     setPrerrequisito(
       detalle.prerrequisitos[0]
@@ -99,6 +101,11 @@ export const GeneralidadesAsignatura: React.FC = () => {
   const handleGuardar = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!detalle || !user) return;
+    const duracionHoraClase = leerDuracion(duracionClase);
+    if (duracionHoraClase === null) {
+      setErrorGuardado(MENSAJE_DURACION_INVALIDA);
+      return;
+    }
     setErrorGuardado('');
     setGuardando(true);
     try {
@@ -110,10 +117,12 @@ export const GeneralidadesAsignatura: React.FC = () => {
         horasSemana: Number(horasTeoricas),
         horasPracticas: Number(horasPracticas),
         duracionCicloSemana: Number(duracionSemanas),
-        duracionHoraClase: Number(duracionClase),
+        duracionHoraClase,
         unidadesValorativas: Number(cantidadUv),
         modalidad,
-        idPrerrequisitoAsignatura: prerrequisito === 'Ninguno' ? null : Number(prerrequisito),
+        idPrerrequisitoAsignatura: ['Ninguno', 'Bachillerato', 'Otro'].includes(prerrequisito)
+          ? null
+          : Number(prerrequisito),
         prerrequisitoNoAsignatura: prerrequisito === 'Bachillerato'
           ? 'Bachillerato'
           : prerrequisito === 'Otro' ? prerrequisitoNoAsignatura || null : null,
@@ -136,7 +145,7 @@ export const GeneralidadesAsignatura: React.FC = () => {
             Generalidades
           </h2>
           <p className="text-xs text-gray-500 mt-1 font-medium">
-            {detalle.asignatura.nombreAsignatura} · {detalle.asignatura.codigoAsignatura} · {detalle.asignatura.nombreCarrera || ''} · {detalle.asignatura.nombreFacultad || ''}
+            {detalle.asignatura.nombreAsignatura} · {detalle.asignatura.codigoAsignatura}{detalle.asignatura.nombreCarrera ? ` · ${detalle.asignatura.nombreCarrera}` : ''} · {detalle.asignatura.nombreFacultad || ''}
           </p>
         </div>
 
@@ -164,18 +173,6 @@ export const GeneralidadesAsignatura: React.FC = () => {
         <span>{user.nombre} · Tu sesión</span>
       </div>
 
-      {/* Alerta de Cambios Guardados con Éxito */}
-      {guardadoExitoso && (
-        <div className="bg-[#8CB83C]/20 border border-[#8CB83C] text-[#2D5A1E] rounded-xl px-4 py-3.5 flex items-center gap-3 transition-all">
-          <CheckCircle2 className="w-5 h-5 text-[#4C8C23] shrink-0" />
-          <p className="text-xs font-bold">Cambios guardados con éxito</p>
-        </div>
-      )}
-      {errorGuardado && (
-        <div role="alert" className="bg-red-50 border border-red-200 text-red-700 rounded-xl px-4 py-3">
-          <p className="text-xs font-bold">{errorGuardado}</p>
-        </div>
-      )}
 
       {/* Contenedor Principal de Generalidades */}
       <div className="bg-white rounded-2xl border border-gray-200/80 p-6 shadow-[0_1px_3px_rgba(0,0,0,0.02)] space-y-6">
@@ -223,14 +220,26 @@ export const GeneralidadesAsignatura: React.FC = () => {
           {/* Fila 2: Prerrequisito */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="border border-gray-200 rounded-xl px-3.5 py-2.5 focus-within:border-[#050758] transition">
-              <label className="text-[10px] font-medium text-gray-400 block mb-0.5">Buscar prerrequisito</label>
-              <input
-                type="search"
-                value={filtroPrerrequisito}
-                onChange={(e) => setFiltroPrerrequisito(e.target.value)}
-                placeholder="Por código, nombre o facultad"
-                className="w-full text-xs font-medium text-gray-800 bg-transparent focus:outline-none"
-              />
+              <div className="relative">
+                <label className="text-[10px] font-medium text-gray-400 block mb-0.5">Buscar prerrequisito</label>
+                <input
+                  type="search"
+                  value={filtroPrerrequisito}
+                  onChange={(e) => setFiltroPrerrequisito(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault(); }}
+                  placeholder="Por código, nombre o facultad"
+                  className="w-full text-xs font-medium text-gray-800 bg-transparent focus:outline-none"
+                />
+                <ResultadosPrerrequisito
+                  busqueda={filtroPrerrequisito}
+                  opciones={prerrequisitosDisponibles}
+                  onSeleccionar={(id) => {
+                    setPrerrequisito(id);
+                    setPrerrequisitoNoAsignatura('');
+                    setFiltroPrerrequisito('');
+                  }}
+                />
+              </div>
               <label className="text-[10px] font-medium text-gray-400 block mb-0.5 mt-2">Prerrequisito</label>
               <select
                 value={prerrequisito}
@@ -247,11 +256,7 @@ export const GeneralidadesAsignatura: React.FC = () => {
                 {prerrequisitoNoAsignatura && prerrequisitoNoAsignatura !== 'Bachillerato' && (
                   <option value="Otro">Otro: {prerrequisitoNoAsignatura}</option>
                 )}
-                {prerrequisitosDisponibles.filter((item) => {
-                  const texto = `${item.codigoAsignatura} ${item.nombreAsignatura} ${item.nombreFacultad ?? ''}`
-                    .toLocaleLowerCase();
-                  return texto.includes(filtroPrerrequisito.trim().toLocaleLowerCase());
-                }).map((item) => (
+                {prerrequisitosDisponibles.map((item) => (
                   <option key={item.idAsignatura} value={String(item.idAsignatura)}>
                     {item.codigoAsignatura} · {item.nombreAsignatura} ({item.nombreFacultad || 'Sin facultad'})
                   </option>
@@ -318,9 +323,9 @@ export const GeneralidadesAsignatura: React.FC = () => {
             <div className="border border-gray-200 rounded-xl px-3.5 py-2.5 focus-within:border-[#050758] transition">
               <label className="text-[10px] font-medium text-gray-400 block mb-0.5">Duración de la hora clase *</label>
               <input
-                type="number"
-                min="0"
+                type="text"
                 required
+                placeholder="Ej. 1:30 o 1.5"
                 value={duracionClase}
                 onChange={(e) => setDuracionClase(e.target.value)}
                 className="w-full text-xs font-medium text-gray-800 bg-transparent focus:outline-none"
@@ -351,10 +356,23 @@ export const GeneralidadesAsignatura: React.FC = () => {
             </p>
           </div>
 
+          {errorGuardado && (
+            <div role="alert" className="bg-red-50 border border-red-200 text-red-700 rounded-xl px-4 py-3">
+              <p className="text-xs font-bold">{errorGuardado}</p>
+            </div>
+          )}
+
           {/* Pie de Formulario: Estado, Botón Salir y Botón Guardar */}
           <div className="pt-4 border-t border-gray-100 flex flex-col sm:flex-row items-center justify-between gap-4">
             <p className="text-xs text-gray-400">
-              {guardando ? 'Guardando...' : 'Cambios sin guardar · visibles en esta versión de trabajo'}
+              {guardadoExitoso ? (
+                <span className="inline-flex items-center gap-1.5 text-[#2D5A1E] font-bold bg-[#8CB83C]/20 px-3 py-1.5 rounded-lg transition-all animate-fadeIn">
+                  <CheckCircle2 className="w-4 h-4 text-[#4C8C23]" />
+                  ¡Cambios guardados con éxito!
+                </span>
+              ) : (
+                guardando ? 'Guardando...' : 'Cambios sin guardar · visibles en esta versión de trabajo'
+              )}
             </p>
 
             <div className="flex items-center gap-3 w-full sm:w-auto justify-end">

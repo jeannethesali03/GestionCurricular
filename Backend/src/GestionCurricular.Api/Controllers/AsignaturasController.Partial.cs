@@ -182,7 +182,8 @@ public sealed partial class AsignaturasController
             });
         }
 
-        db.PrerrequisitosNoAsignatura.RemoveRange(asignatura.PrerrequisitosNoAsignatura);
+        // Un prerrequisito reemplaza al otro: al elegir una asignatura no debe quedar "Bachillerato".
+        db.PrerrequisitosNoAsignatura.RemoveRange(asignatura.PrerrequisitosNoAsignatura.ToArray());
         if (!string.IsNullOrWhiteSpace(request.PrerrequisitoNoAsignatura))
         {
             asignatura.PrerrequisitosNoAsignatura.Add(new PrerrequisitoNoAsignatura
@@ -453,8 +454,9 @@ public sealed partial class AsignaturasController
         if (EsAdministrador(usuario))
         {
             return usuario.IdFacultad.HasValue
-                ? query.Where(asignatura => asignatura.Carreras.Any(relacion =>
-                    relacion.Carrera.IdFacultad == usuario.IdFacultad.Value))
+                ? query.Where(asignatura => asignatura.IdFacultad == usuario.IdFacultad.Value
+                    || asignatura.Carreras.Any(relacion =>
+                        relacion.Carrera.IdFacultad == usuario.IdFacultad.Value))
                 : query.Where(_ => false);
         }
 
@@ -485,9 +487,11 @@ public sealed partial class AsignaturasController
 
         if (EsAdministrador(usuario))
         {
-            return usuario.IdFacultad.HasValue && await db.AsignaturasCarrera.AnyAsync(relacion =>
-                relacion.IdAsignatura == idAsignatura
-                && relacion.Carrera.IdFacultad == usuario.IdFacultad.Value,
+            return usuario.IdFacultad.HasValue && await db.Asignaturas.AnyAsync(item =>
+                item.IdAsignatura == idAsignatura
+                && (item.IdFacultad == usuario.IdFacultad.Value
+                    || item.Carreras.Any(relacion =>
+                        relacion.Carrera.IdFacultad == usuario.IdFacultad.Value)),
                 cancellationToken);
         }
 
@@ -517,16 +521,15 @@ public sealed partial class AsignaturasController
         CancellationToken cancellationToken) =>
         await PuedeVerAsync(usuario, idAsignatura, cancellationToken);
 
-    private async Task<bool> CarreraPermitidaAsync(
+    private async Task<bool> FacultadPermitidaAsync(
         Usuario usuario,
-        int idCarrera,
+        int idFacultad,
         CancellationToken cancellationToken) =>
-        await db.Carreras.AnyAsync(carrera =>
-            carrera.IdCarrera == idCarrera
-            && carrera.EstadoRegistro == EstadoRegistro.Activo
-            && carrera.Facultad.EstadoRegistro == EstadoRegistro.Activo
-            && carrera.Facultad.Sede.EstadoRegistro == EstadoRegistro.Activo
-            && (EsSuperUsuario(usuario) || carrera.IdFacultad == usuario.IdFacultad),
+        (EsSuperUsuario(usuario) || usuario.IdFacultad == idFacultad)
+        && await db.Facultades.AnyAsync(facultad =>
+            facultad.IdFacultad == idFacultad
+            && facultad.EstadoRegistro == EstadoRegistro.Activo
+            && facultad.Sede.EstadoRegistro == EstadoRegistro.Activo,
             cancellationToken);
 
     private async Task<HashSet<int>> ObtenerIdsAsignadosPorPlanAsync(
@@ -569,6 +572,7 @@ public sealed partial class AsignaturasController
         var asignatura = await db.Asignaturas.AsNoTracking()
             .AsSplitQuery()
             .Include(item => item.FuentesElectronicas)
+            .Include(item => item.Facultad!).ThenInclude(facultad => facultad.Sede)
             .Include(item => item.Carreras).ThenInclude(relacion => relacion.Carrera)
                 .ThenInclude(carrera => carrera.Facultad).ThenInclude(facultad => facultad.Sede)
             .Include(item => item.UsuariosParticipantes).ThenInclude(relacion => relacion.Usuario)

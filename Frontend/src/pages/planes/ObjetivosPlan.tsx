@@ -311,6 +311,8 @@ export const ObjetivosPlan: React.FC = () => {
       </div>
 
       <ModalReferencia
+        planId={Number(planId)}
+        seccion="objetivos-carrera"
         isOpen={modalReferenciarAbierto}
         onClose={() => setModalReferenciarAbierto(false)}
       />

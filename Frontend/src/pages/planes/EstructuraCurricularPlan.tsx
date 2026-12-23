@@ -344,6 +344,8 @@ export const EstructuraCurricularPlan: React.FC = () => {
 
       {/* Modal Independiente de Referencias */}
       <ModalReferencia
+        planId={Number(planId)}
+        seccion="estructura-curricular"
         isOpen={modalReferenciarAbierto}
         onClose={() => setModalReferenciarAbierto(false)}
       />

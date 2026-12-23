@@ -35,26 +35,6 @@ CREATE TABLE Roles (
 ) ENGINE=InnoDB;
 
 
-CREATE TABLE Asignaturas (
-    id_asignatura INT AUTO_INCREMENT NOT NULL,
-    nombre_asignatura VARCHAR(100) NOT NULL,
-    codigo_asignatura VARCHAR(30) NOT NULL UNIQUE,
-    area_formacion VARCHAR(30) NOT NULL,
-    horas_ciclo INT NOT NULL,
-    horas_semana INT NOT NULL,
-    horas_practicas INT NOT NULL,
-    duracion_ciclo_semana INT NOT NULL,
-    duracion_hora_clase INT NOT NULL,
-    unidades_valorativas INT NOT NULL,
-    modalidad ENUM('presencial','semipresencial','nopresencial') NOT NULL,
-    descripcion_asignatura MEDIUMTEXT,
-    estrategia_metodologica MEDIUMTEXT,
-    evaluacion MEDIUMTEXT,
-    estado_registro ENUM('activo', 'inactivo') NOT NULL DEFAULT 'activo',
-    PRIMARY KEY (id_asignatura)
-) ENGINE=InnoDB;
-
-
 CREATE TABLE Facultad (
     id_facultad INT AUTO_INCREMENT NOT NULL,
     id_sede INT NOT NULL,
@@ -65,6 +45,29 @@ CREATE TABLE Facultad (
     PRIMARY KEY (id_facultad),
     CONSTRAINT uq_facultad_sede_nombre UNIQUE (id_sede, nombre_facultad),
     FOREIGN KEY (id_sede) REFERENCES Sede(id_sede)
+) ENGINE=InnoDB;
+
+
+CREATE TABLE Asignaturas (
+    id_asignatura INT AUTO_INCREMENT NOT NULL,
+    id_facultad INT NULL,
+    nombre_asignatura VARCHAR(100) NOT NULL,
+    codigo_asignatura VARCHAR(30) NOT NULL UNIQUE,
+    area_formacion VARCHAR(30) NOT NULL,
+    horas_ciclo INT NOT NULL,
+    horas_semana INT NOT NULL,
+    horas_practicas INT NOT NULL,
+    duracion_ciclo_semana INT NOT NULL,
+    duracion_hora_clase DECIMAL(5,2) NOT NULL,
+    unidades_valorativas INT NOT NULL,
+    modalidad ENUM('presencial','semipresencial','nopresencial') NOT NULL,
+    descripcion_asignatura MEDIUMTEXT,
+    estrategia_metodologica MEDIUMTEXT,
+    evaluacion MEDIUMTEXT,
+    estado_registro ENUM('activo', 'inactivo') NOT NULL DEFAULT 'activo',
+    PRIMARY KEY (id_asignatura),
+    CONSTRAINT fk_asignaturas_facultad FOREIGN KEY (id_facultad)
+        REFERENCES Facultad(id_facultad)
 ) ENGINE=InnoDB;
 
 
@@ -432,6 +435,7 @@ CREATE TABLE Referencias_bibliograficas_asignatura (
 CREATE TABLE Referencias_bibliograficas_plan (
     id_referencia_bibliografica_plan INT AUTO_INCREMENT NOT NULL,
     id_plan INT NOT NULL,
+    seccion VARCHAR(50) NOT NULL,
     referencia MEDIUMTEXT NOT NULL,
     fragmento_texto_asociado MEDIUMTEXT NOT NULL,
     PRIMARY KEY (id_referencia_bibliografica_plan),

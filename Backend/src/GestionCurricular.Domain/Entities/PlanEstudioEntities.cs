@@ -382,6 +382,10 @@ public class ReferenciaBibliograficaPlan
     [Column("id_plan")]
     public int IdPlan { get; set; }
 
+    [Required, MaxLength(50)]
+    [Column("seccion")]
+    public string Seccion { get; set; } = null!;
+
     [Required]
     [Column("referencia", TypeName = "mediumtext")]
     public string Referencia { get; set; } = null!;

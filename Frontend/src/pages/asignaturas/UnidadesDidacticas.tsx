@@ -215,7 +215,7 @@ export const UnidadesDidacticas: React.FC = () => {
             Unidades didácticas y contenido
           </h2>
           <p className="text-xs text-gray-500 mt-1 font-medium">
-            {detalle.asignatura.nombreAsignatura} · {detalle.asignatura.codigoAsignatura} · {detalle.asignatura.nombreCarrera || ''} · {detalle.asignatura.nombreFacultad || ''}
+            {detalle.asignatura.nombreAsignatura} · {detalle.asignatura.codigoAsignatura}{detalle.asignatura.nombreCarrera ? ` · ${detalle.asignatura.nombreCarrera}` : ''} · {detalle.asignatura.nombreFacultad || ''}
           </p>
         </div>
 
@@ -252,15 +252,6 @@ export const UnidadesDidacticas: React.FC = () => {
               Estructura curricular dividida por unidades de aprendizaje y sus contenidos con descripción opcional.
             </p>
           </div>
-
-          <button
-            type="button"
-            onClick={handleAgregarUnidad}
-            className="inline-flex items-center gap-2 bg-[#050758] hover:bg-[#090c7a] text-white text-xs font-bold px-4 py-2.5 rounded-xl shadow-sm transition cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            Agregar unidad
-          </button>
         </div>
 
         <form onSubmit={handleGuardarPrincipal} className="space-y-8">
@@ -321,14 +312,6 @@ export const UnidadesDidacticas: React.FC = () => {
                     <label className="text-[11px] font-bold uppercase tracking-wider text-gray-500">
                       Contenidos y descripciones de la unidad
                     </label>
-                    <button
-                      type="button"
-                      onClick={() => handleAgregarContenido(unidad.id)}
-                      className="inline-flex items-center gap-1.5 text-xs font-bold text-[#050758] bg-white border border-gray-200 hover:bg-gray-100 px-3 py-1.5 rounded-lg transition cursor-pointer"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      Agregar contenido
-                    </button>
                   </div>
 
                   {unidad.contenidos.length === 0 ? (
@@ -390,9 +373,31 @@ export const UnidadesDidacticas: React.FC = () => {
                       </div>
                     ))
                   )}
+
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={() => handleAgregarContenido(unidad.id)}
+                      className="inline-flex items-center gap-1.5 text-xs font-bold text-[#050758] bg-white border border-gray-200 hover:bg-gray-100 px-3 py-1.5 rounded-lg transition cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      Agregar contenido
+                    </button>
+                  </div>
                 </div>
               </div>
             ))}
+
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={handleAgregarUnidad}
+                className="inline-flex items-center gap-2 bg-[#050758] hover:bg-[#090c7a] text-white text-xs font-bold px-4 py-2.5 rounded-xl shadow-sm transition cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                Agregar unidad
+              </button>
+            </div>
           </div>
 
           {errorGuardado && (

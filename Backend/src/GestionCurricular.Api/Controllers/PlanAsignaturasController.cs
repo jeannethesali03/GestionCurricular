@@ -51,39 +51,33 @@ public sealed class PlanAsignaturasController(GestionCurricularDbContext db) : C
                     .Distinct()
                     .ToArray()))
             .ToArray();
-        var relacionesOpciones = await db.AsignaturasCarrera.AsNoTracking()
-            .Include(relacion => relacion.Asignatura)
-                .ThenInclude(asignatura => asignatura.ComoAsignatura)
-            .Include(relacion => relacion.Asignatura)
-                .ThenInclude(asignatura => asignatura.PrerrequisitosNoAsignatura)
-            .Where(relacion => relacion.Carrera.IdFacultad == plan.Carrera.IdFacultad
-                && relacion.Asignatura.EstadoAsignatura == EstadoAsignatura.Activo
+        var asignaturasOpciones = await db.Asignaturas.AsNoTracking()
+            .Include(asignatura => asignatura.ComoAsignatura)
+            .Include(asignatura => asignatura.PrerrequisitosNoAsignatura)
+            .Where(asignatura => asignatura.EstadoAsignatura == EstadoAsignatura.Activo
+                && (asignatura.IdFacultad == plan.Carrera.IdFacultad
+                    || asignatura.Carreras.Any(relacion =>
+                        relacion.Carrera.IdFacultad == plan.Carrera.IdFacultad))
                 && !db.PlanesAsignaturas.Any(planAsignatura =>
                     planAsignatura.IdPlan == idPlan
-                    && planAsignatura.IdAsignatura == relacion.IdAsignatura))
-            .OrderBy(relacion => relacion.Asignatura.CodigoAsignatura)
+                    && planAsignatura.IdAsignatura == asignatura.IdAsignatura))
+            .OrderBy(asignatura => asignatura.CodigoAsignatura)
             .ToListAsync(cancellationToken);
-        var opciones = relacionesOpciones
-            .GroupBy(relacion => relacion.IdAsignatura)
-            .Select(grupo =>
-            {
-                var relacion = grupo.First();
-                var asignatura = relacion.Asignatura;
-                return new AsignaturaPlanOpcionResponse(
-                    asignatura.IdAsignatura,
-                    asignatura.CodigoAsignatura,
-                    asignatura.NombreAsignatura,
-                    asignatura.AreaFormacion,
-                    asignatura.UnidadesValorativas,
-                    asignatura.ComoAsignatura
-                        .Select(prerequisito => prerequisito.IdPrerrequisitoAsignatura)
-                        .Distinct()
-                        .ToArray(),
-                    asignatura.PrerrequisitosNoAsignatura
-                        .Select(prerequisito => prerequisito.Nombre)
-                        .Distinct()
-                        .ToArray());
-            })
+        var opciones = asignaturasOpciones
+            .Select(asignatura => new AsignaturaPlanOpcionResponse(
+                asignatura.IdAsignatura,
+                asignatura.CodigoAsignatura,
+                asignatura.NombreAsignatura,
+                asignatura.AreaFormacion,
+                asignatura.UnidadesValorativas,
+                asignatura.ComoAsignatura
+                    .Select(prerequisito => prerequisito.IdPrerrequisitoAsignatura)
+                    .Distinct()
+                    .ToArray(),
+                asignatura.PrerrequisitosNoAsignatura
+                    .Select(prerequisito => prerequisito.Nombre)
+                    .Distinct()
+                    .ToArray()))
             .ToArray();
 
         return Ok(new AsignaturasDePlanResponse(
@@ -120,16 +114,18 @@ public sealed class PlanAsignaturasController(GestionCurricularDbContext db) : C
             });
         }
 
-        var asignaturaValida = await db.AsignaturasCarrera.AnyAsync(relacion =>
-            relacion.IdAsignatura == idAsignatura
-            && relacion.Carrera.IdFacultad == plan.Carrera.IdFacultad
-            && relacion.Asignatura.EstadoAsignatura == EstadoAsignatura.Activo,
+        var asignaturaValida = await db.Asignaturas.AnyAsync(asignatura =>
+            asignatura.IdAsignatura == idAsignatura
+            && asignatura.EstadoAsignatura == EstadoAsignatura.Activo
+            && (asignatura.IdFacultad == plan.Carrera.IdFacultad
+                || asignatura.Carreras.Any(relacion =>
+                    relacion.Carrera.IdFacultad == plan.Carrera.IdFacultad)),
             cancellationToken);
         if (!asignaturaValida)
         {
             return BadRequest(new ProblemDetails
             {
-                Title = "La asignatura no está activa o no pertenece a la carrera de este plan.",
+                Title = "La asignatura no está activa o no pertenece a la facultad de este plan.",
                 Status = StatusCodes.Status400BadRequest
             });
         }

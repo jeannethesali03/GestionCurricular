@@ -79,3 +79,7 @@ public sealed record PlanEstudioResponse(
     int? IdSede = null,
     string? NombreSede = null,
     string? DuracionSemanas = null);
+
+public sealed record ReferenciaPlanDto(string Fragmento, string Cita);
+
+public sealed record ReferenciaPlanResponse(string Fragmento, string Cita, bool Encontrado);

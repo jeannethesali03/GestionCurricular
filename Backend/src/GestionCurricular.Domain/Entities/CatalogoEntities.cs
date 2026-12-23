@@ -55,6 +55,7 @@ public class Facultad
 
     public Sede Sede { get; set; } = null!;
     public ICollection<Carrera> Carreras { get; set; } = [];
+    public ICollection<Asignatura> Asignaturas { get; set; } = [];
     public ICollection<Usuario> Usuarios { get; set; } = [];
 }
 
