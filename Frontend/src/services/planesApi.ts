@@ -28,6 +28,11 @@ export interface PlanEstudioApi {
   justificacionAbsorcion: string | null;
   servicioSocialPracticasProfesionales: string | null;
   orientacionMetodologica: string | null;
+  asignados?: string[] | null;
+  /** Rutas de las secciones con contenido. Solo en el listado y en el detalle. */
+  seccionesCompletas?: string[] | null;
+  seccionesTotal: number;
+  asignaturasVinculadas: number;
 }
 
 export interface PlanDetalleApi {
@@ -92,12 +97,83 @@ export interface PlanDetalleApi {
     competenciaDiagnostico: string;
     asignaturas: { idAsignatura: number; nombreAsignatura: string }[];
   }[];
+  matricesCambios?: {
+    cambio: string | null;
+    planVigente: string | null;
+    planActualizado: string | null;
+    justificacion: string | null;
+  }[];
+  referenciasBibliograficas?: {
+    seccion: string | null;
+    referencia: string;
+    fragmentoTextoAsociado: string | null;
+  }[];
   [key: string]: unknown;
+}
+
+/** Lo que el reporte impreso necesita además del detalle del plan. */
+export interface ReportePlanApi {
+  especialistas: {
+    nombreCompleto: string;
+    gradoAcademico: string;
+    experienciaEducacionSuperior: number;
+    participaEnPlan: boolean;
+    asignaturas: string[];
+  }[];
+  /** En el orden del plan: por ciclo y por orden dentro del ciclo. */
+  asignaturas: {
+    idAsignatura: number;
+    numeroCiclo: number;
+    codigoAsignatura: string;
+    nombreAsignatura: string;
+    areaFormacion: string;
+    modalidad: 'presencial' | 'semipresencial' | 'nopresencial';
+    horasCiclo: number;
+    horasSemana: number;
+    horasPracticas: number;
+    duracionCicloSemana: number;
+    duracionHoraClase: number;
+    unidadesValorativas: number;
+    descripcionAsignatura: string | null;
+    estrategiaMetodologica: string | null;
+    evaluacion: string | null;
+    prerrequisitos: string[];
+    objetivos: { tipo: 'general' | 'especifico'; descripcionObjetivo: string }[];
+    unidades: {
+      nombre: string;
+      objetivo: string | null;
+      contenidos: { nombre: string; descripcion: string | null }[];
+    }[];
+    referencias: string[];
+    fuentesElectronicas: string[];
+  }[];
+  absorbidas: {
+    idAsignaturaAbsorbe: number;
+    /** No absorbe a otra: es la misma asignatura en ambos planes. */
+    esLaMisma: boolean;
+    codigoAsignatura: string;
+    nombreAsignatura: string;
+    unidadesValorativas: number;
+    prerrequisitos: string[];
+    numeroCiclo: number | null;
+    correlativo: number | null;
+    cicloInicio: string | null;
+    cicloFin: string | null;
+  }[];
 }
 
 export interface ReferenciaPlanApi {
   fragmento: string;
   cita: string;
+}
+
+export class ErrorPlanes extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -120,9 +196,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       if (!(error instanceof SyntaxError)) throw error;
       message = `Error HTTP ${response.status}: ${response.statusText}`;
     }
-    throw new Error(message);
+    throw new ErrorPlanes(message, response.status);
   }
-  if (response.status === 204) return undefined as T;
+  if (response.status === 204 || response.status === 202) return undefined as T;
   return response.json() as Promise<T>;
 }
 
@@ -131,6 +207,7 @@ export const planesApi = {
     request<PlanEstudioApi[]>(`/api/planes-estudio?incluirDesactivados=${incluirDesactivados}`),
   obtener: (id: number) => request<PlanEstudioApi>(`/api/planes-estudio/${id}`),
   obtenerDetalles: (id: number) => request<PlanDetalleApi>(`/api/planes-estudio/${id}/detalles`),
+  obtenerReporte: (id: number) => request<ReportePlanApi>(`/api/planes-estudio/${id}/reporte`),
   crear: (datos: {
     idCarrera: number;
     modalidad: 'presencial' | 'nopresencial' | 'semipresencial';
@@ -142,9 +219,13 @@ export const planesApi = {
   }) => request<PlanEstudioApi>('/api/planes-estudio', { method: 'POST', body: JSON.stringify(datos) }),
   actualizar: (id: number, datos: Record<string, unknown>) =>
     request<PlanEstudioApi>(`/api/planes-estudio/${id}`, { method: 'PUT', body: JSON.stringify(datos) }),
-  cambiarEstado: (id: number, estado: 'borrador' | 'en_revision' | 'aprobado' | 'desactivado') =>
+  cambiarEstado: (id: number, estado: 'borrador' | 'en_revision' | 'aprobado') =>
     request<void>(`/api/planes-estudio/${id}/estado`, { method: 'PUT', body: JSON.stringify({ estado }) }),
-  desactivar: (id: number) => request<void>(`/api/planes-estudio/${id}`, { method: 'DELETE' }),
+  solicitarCodigoDesactivacion: (id: number) =>
+    request<void>(`/api/planes-estudio/${id}/codigo-desactivacion`, { method: 'POST' }),
+  desactivar: (id: number, codigo: string) =>
+    request<void>(`/api/planes-estudio/${id}`, { method: 'DELETE', body: JSON.stringify({ codigo }) }),
+  activar: (id: number) => request<void>(`/api/planes-estudio/${id}/activar`, { method: 'PUT' }),
   obtenerBloqueos: (id: number) => request<Record<string, string>>(`/api/planes-estudio/${id}/bloqueos`),
   adquirirBloqueo: (id: number, vista: string) =>
     request<{ usuarioId: string; nombreUsuario: string }>(`/api/planes-estudio/${id}/bloqueos/${vista}`, { method: 'POST' }),

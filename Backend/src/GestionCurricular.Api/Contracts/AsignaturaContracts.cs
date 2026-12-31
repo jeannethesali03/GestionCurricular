@@ -73,9 +73,14 @@ public sealed record AsignaturaResponse(
     string? NombreSede,
     string? Responsable,
     int SeccionesCompletas,
-    int SeccionesTotal,
-    bool AsignadaPorPlan,
-    bool AsignadaDirectamente);
+    int SeccionesTotal);
+
+/// <summary>Asignatura que puede elegirse como prerrequisito; no da acceso a su contenido.</summary>
+public sealed record PrerrequisitoOpcionResponse(
+    int IdAsignatura,
+    string CodigoAsignatura,
+    string NombreAsignatura,
+    string? NombreFacultad);
 
 public sealed record ActualizarGeneralidadesAsignaturaRequest
 {

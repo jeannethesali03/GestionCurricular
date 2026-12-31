@@ -14,11 +14,19 @@ public interface IEmailSender
         string token,
         CancellationToken cancellationToken);
 
+    Task EnviarCodigoRecuperacionAsync(
+        string correo,
+        string nombre,
+        string codigo,
+        int minutosValidez,
+        CancellationToken cancellationToken);
+
     Task EnviarCodigoDesactivacionAsync(
         string correo,
         string nombre,
         string codigo,
         string tipoEntidad,
         string nombreEntidad,
+        string duracion,
         CancellationToken cancellationToken);
 }

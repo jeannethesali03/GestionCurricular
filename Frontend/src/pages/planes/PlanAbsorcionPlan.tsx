@@ -4,7 +4,8 @@ import { ArrowLeft, CheckCircle2, Save, BookOpen, Plus, Search } from 'lucide-re
 import { useAuth } from '../../context/AuthContext';
 import { ModalReferencia } from '../../components/modals/ModalReferencia';
 import { ModalAlertaSalida } from '../../components/modals/ModalAlertaSalida';
-import { planesApi } from '../../services/planesApi';
+import { planesApi, type PlanDetalleApi } from '../../services/planesApi';
+import { crearTablaAbsorcion } from '../../utils/absorcion';
 
 interface AsignaturaOpcion {
   idAsignatura: number;
@@ -37,7 +38,7 @@ export const PlanAbsorcionPlan: React.FC = () => {
   const [filtroAbsorbe, setFiltroAbsorbe] = useState('');
   const [filtroAbsorbida, setFiltroAbsorbida] = useState('');
   const [mostrarTodasFacultad, setMostrarTodasFacultad] = useState(false);
-  const [asignaturasPlan, setAsignaturasPlan] = useState<AsignaturaOpcion[]>([]);
+  const [asignaturasPlan, setAsignaturasPlan] = useState<NonNullable<PlanDetalleApi['asignaturas']>>([]);
   const [asignaturasFacultad, setAsignaturasFacultad] = useState<AsignaturaOpcion[]>([]);
 
   // Listado de pares registrados
@@ -81,6 +82,7 @@ export const PlanAbsorcionPlan: React.FC = () => {
     ? asignaturasFacultad
     : asignaturasFacultad.filter(asignatura =>
       !asignaturasPlan.some(item => item.idAsignatura === asignatura.idAsignatura));
+  const tablaAbsorcion = crearTablaAbsorcion(asignaturasPlan, pares);
   const materiasAbsorbeOcupadas = pares.map(p => p.absorbe);
   const materiasAbsorbidasOcupadas = pares.map(p => p.absorbida);
 
@@ -335,25 +337,27 @@ export const PlanAbsorcionPlan: React.FC = () => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-100 text-xs text-gray-800">
-                    {pares.length === 0 ? (
+                    {tablaAbsorcion.length === 0 ? (
                       <tr>
                         <td colSpan={3} className="p-6 text-center text-gray-400">
-                          No hay pares de absorción registrados.
+                          No hay asignaturas agregadas a este plan.
                         </td>
                       </tr>
                     ) : (
-                      pares.map((p) => (
-                        <tr key={p.id} className="hover:bg-gray-50/50 transition">
-                          <td className="p-3.5 font-semibold text-[#050758]">{p.nombreAbsorbe}</td>
-                          <td className="p-3.5 text-gray-600">{p.nombreAbsorbida}</td>
+                      tablaAbsorcion.map(({ idAsignatura, actual, anterior, par }) => (
+                        <tr key={idAsignatura} className="hover:bg-gray-50/50 transition">
+                          <td className="p-3.5 font-semibold text-[#050758]">{actual}</td>
+                          <td className="p-3.5 text-gray-600">{anterior ?? '-'}</td>
                           <td className="p-3.5 text-right">
-                            <button
-                              type="button"
-                              onClick={() => handleEliminarPar(p.id)}
-                              className="text-red-600 hover:text-red-800 font-semibold transition cursor-pointer"
-                            >
-                              Quitar
-                            </button>
+                            {par && (
+                              <button
+                                type="button"
+                                onClick={() => handleEliminarPar(par.id)}
+                                className="text-red-600 hover:text-red-800 font-semibold transition cursor-pointer"
+                              >
+                                Quitar
+                              </button>
+                            )}
                           </td>
                         </tr>
                       ))

@@ -56,28 +56,10 @@ export const DetallePlan: React.FC = () => {
         const planActual = resultado.plan;
         setPlan(planActual);
 
-        const completas: Record<string, boolean> = {
-          'generalidades-carrera': Boolean(planActual.tituloOtorgar?.trim() && planActual.requisitosIngreso?.trim()),
-          fundamentacion: Boolean(planActual.fundamentacion?.trim()),
-          justificacion: Boolean(planActual.justificacion?.trim()),
-          'objetivos-carrera': Array.isArray(resultado.objetivosCarrera) && resultado.objetivosCarrera.length > 0,
-          'perfil-ingreso': (resultado.perfilesCurriculares ?? []).some((perfil) => perfil.perfilesIngreso.length > 0),
-          'perfil-profesional': (resultado.perfilesCurriculares ?? []).some((perfil) => perfil.perfilesEgreso.length > 0),
-          'estructura-curricular': Boolean(planActual.imagenPensum || planActual.asignaturasCicloExtraordinario),
-          'programas-asignatura': Array.isArray((resultado as Record<string, unknown>).asignaturas) && ((resultado as Record<string, unknown>).asignaturas as unknown[]).length > 0,
-          materiales: Array.isArray(resultado.materialesDidacticos) && resultado.materialesDidacticos.length > 0,
-          practicas: Boolean(planActual.servicioSocialPracticasProfesionales?.trim()),
-          orientaciones: Boolean(planActual.orientacionMetodologica?.trim()) || (Array.isArray(resultado.orientacionesMetodologicas) && resultado.orientacionesMetodologicas.length > 0),
-          'evaluacion-aprendizajes': (resultado.evaluacionesAprendizaje ?? []).length > 0,
-          permanencia: Boolean(planActual.requisitosPermanenciaGraduacion?.trim()) || (Array.isArray(resultado.requisitosPermanenciaGraduacion) && resultado.requisitosPermanenciaGraduacion.length > 0),
-          'tematica-ley': (resultado.tematicasLey ?? []).length > 0,
-          'plan-absorcion': Boolean(planActual.politicasAbsorcion?.trim()),
-          'programacion-actividades': Array.isArray(resultado.actividades) && resultado.actividades.length > 0,
-          'matriz-congruencia': Array.isArray(resultado.matricesCongruencia) && resultado.matricesCongruencia.length > 0,
-        };
+        const completas = new Set(planActual.seccionesCompletas ?? []);
         setSecciones((actuales) => actuales.map((seccion) => ({
           ...seccion,
-          estado: completas[seccion.ruta] ? 'Completa' : 'Pendiente',
+          estado: completas.has(seccion.ruta) ? 'Completa' : 'Pendiente',
         })));
         setErrorCarga('');
       } catch (error) {

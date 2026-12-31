@@ -169,8 +169,9 @@ CREATE TABLE Tokens_autenticacion (
 CREATE TABLE Registro_cambios (
     id_registro_cambio INT AUTO_INCREMENT NOT NULL,
     id_usuario INT NOT NULL,
-    titulo_cambio VARCHAR(200) NOT NULL,
+    titulo_cambio VARCHAR(1000) NOT NULL,
     detalle_cambio MEDIUMTEXT,
+    dato_anterior MEDIUMTEXT,
     tipo_cambio MEDIUMTEXT,
     fecha_hora DATETIME NOT NULL,
     PRIMARY KEY (id_registro_cambio),
@@ -186,7 +187,9 @@ CREATE TABLE Usuarios_participantes_plan (
     id_usuario_participante_plan INT AUTO_INCREMENT NOT NULL,
     id_plan INT NOT NULL,
     id_usuario INT NOT NULL,
+    estado_registro ENUM('activo', 'inactivo') NOT NULL DEFAULT 'activo',
     PRIMARY KEY (id_usuario_participante_plan),
+    CONSTRAINT uq_participante_plan UNIQUE (id_plan, id_usuario),
     FOREIGN KEY (id_plan) REFERENCES Planes_estudio(id_plan),
     FOREIGN KEY (id_usuario) REFERENCES Usuarios(id_usuario)
 ) ENGINE=InnoDB;
@@ -196,7 +199,9 @@ CREATE TABLE Usuarios_participantes_asignatura (
     id_usuario_participante_asignatura INT AUTO_INCREMENT NOT NULL,
     id_asignatura INT NOT NULL,
     id_usuario INT NOT NULL,
+    estado_registro ENUM('activo', 'inactivo') NOT NULL DEFAULT 'activo',
     PRIMARY KEY (id_usuario_participante_asignatura),
+    CONSTRAINT uq_participante_asignatura UNIQUE (id_asignatura, id_usuario),
     FOREIGN KEY (id_asignatura) REFERENCES Asignaturas(id_asignatura),
     FOREIGN KEY (id_usuario) REFERENCES Usuarios(id_usuario)
 ) ENGINE=InnoDB;

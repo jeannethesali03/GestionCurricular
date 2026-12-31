@@ -1,11 +1,12 @@
 using System.ComponentModel.DataAnnotations;
+using GestionCurricular.Api.Services;
 
 namespace GestionCurricular.Api.Contracts;
 
 public sealed class EstadoPlanRequest
 {
     [Required]
-    [RegularExpression("^(borrador|en_revision|aprobado|desactivado)$")]
+    [RegularExpression("^(borrador|en_revision|aprobado)$")]
     public string Estado { get; set; } = null!;
 }
 
@@ -78,7 +79,18 @@ public sealed record PlanEstudioResponse(
     string? NombreFacultad = null,
     int? IdSede = null,
     string? NombreSede = null,
-    string? DuracionSemanas = null);
+    string? DuracionSemanas = null,
+    IReadOnlyList<string>? Asignados = null,
+    IReadOnlyList<string>? SeccionesCompletas = null,
+    int SeccionesTotal = CompletitudPlanes.TotalSecciones,
+    int AsignaturasVinculadas = 0);
+
+/// <summary>Código recibido por correo que confirma la desactivación de un plan.</summary>
+public sealed record ConfirmarDesactivacionPlanRequest
+{
+    [Required, RegularExpression("^[0-9]{6}$")]
+    public required string Codigo { get; init; }
+}
 
 public sealed record ReferenciaPlanDto(string Fragmento, string Cita);
 

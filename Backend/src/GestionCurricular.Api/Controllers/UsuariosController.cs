@@ -1,18 +1,29 @@
 using GestionCurricular.Api.Contracts;
+using GestionCurricular.Api.Seguridad;
 using GestionCurricular.Api.Services;
+using GestionCurricular.Domain.Entities;
+using GestionCurricular.Infrastructure.Persistence;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 
 namespace GestionCurricular.Api.Controllers;
 
 [ApiController]
+[Authorize]
 [Route("api/usuarios")]
-public sealed class UsuariosController(IUsuariosService usuarios) : ControllerBase
+[ProducesResponseType(StatusCodes.Status401Unauthorized)]
+[ProducesResponseType(StatusCodes.Status403Forbidden)]
+public sealed class UsuariosController(
+    IUsuariosService usuarios,
+    GestionCurricularDbContext db) : ControllerBase
 {
     [HttpGet("catalogos")]
     [ProducesResponseType(typeof(CatalogosUsuarioResponse), StatusCodes.Status200OK)]
     public async Task<ActionResult<CatalogosUsuarioResponse>> ObtenerCatalogos(
         CancellationToken cancellationToken)
     {
+        await ExigirGestorAsync(cancellationToken);
         return Ok(await usuarios.ObtenerCatalogosAsync(cancellationToken));
     }
 
@@ -22,7 +33,9 @@ public sealed class UsuariosController(IUsuariosService usuarios) : ControllerBa
         [FromQuery] bool incluirInactivos = false,
         CancellationToken cancellationToken = default)
     {
-        return Ok(await usuarios.ObtenerTodosAsync(incluirInactivos, cancellationToken));
+        var actor = await ExigirGestorAsync(cancellationToken);
+        var cuentas = await usuarios.ObtenerTodosAsync(incluirInactivos, cancellationToken);
+        return Ok(cuentas.Where(cuenta => PuedeAdministrar(actor, cuenta.NombreRol, cuenta.IdFacultad)).ToList());
     }
 
     [HttpGet("{id:int}/detalles")]
@@ -32,7 +45,10 @@ public sealed class UsuariosController(IUsuariosService usuarios) : ControllerBa
         int id,
         CancellationToken cancellationToken)
     {
-        var detalle = await usuarios.ObtenerDetallesAsync(id, cancellationToken);
+        var actor = await ExigirAccesoAsync(id, permitirTitular: true, cancellationToken);
+        // El registro de cambios es exclusivo del superusuario.
+        var detalle = await usuarios.ObtenerDetallesAsync(
+            id, ReglasAsignacion.EsSuperUsuario(actor.Rol.NombreRol), cancellationToken);
         return detalle is null ? NotFound() : Ok(detalle);
     }
 
@@ -43,6 +59,7 @@ public sealed class UsuariosController(IUsuariosService usuarios) : ControllerBa
         int id,
         CancellationToken cancellationToken)
     {
+        await ExigirAccesoAsync(id, permitirTitular: true, cancellationToken);
         var usuario = await usuarios.ObtenerPorIdAsync(id, cancellationToken);
         return usuario is null ? NotFound() : Ok(usuario);
     }
@@ -56,6 +73,8 @@ public sealed class UsuariosController(IUsuariosService usuarios) : ControllerBa
         CrearUsuarioRequest request,
         CancellationToken cancellationToken)
     {
+        var actor = await ExigirGestorAsync(cancellationToken);
+        await ExigirDestinoPermitidoAsync(actor, request.IdRol, request.IdFacultad, cancellationToken);
         var usuario = await usuarios.CrearAsync(request, cancellationToken);
         return CreatedAtAction(
             nameof(ObtenerPorId),
@@ -73,6 +92,8 @@ public sealed class UsuariosController(IUsuariosService usuarios) : ControllerBa
         ActualizarUsuarioRequest request,
         CancellationToken cancellationToken)
     {
+        var actor = await ExigirAccesoAsync(id, permitirTitular: false, cancellationToken);
+        await ExigirDestinoPermitidoAsync(actor, request.IdRol, request.IdFacultad, cancellationToken);
         var usuario = await usuarios.ActualizarAsync(id, request, cancellationToken);
         return usuario is null ? NotFound() : Ok(usuario);
     }
@@ -84,6 +105,7 @@ public sealed class UsuariosController(IUsuariosService usuarios) : ControllerBa
         int id,
         CancellationToken cancellationToken)
     {
+        await ExigirAccesoAsync(id, permitirTitular: false, cancellationToken);
         return await usuarios.CambiarEstadoAsync(id, false, cancellationToken)
             ? NoContent()
             : NotFound();
@@ -98,6 +120,7 @@ public sealed class UsuariosController(IUsuariosService usuarios) : ControllerBa
         int id,
         CancellationToken cancellationToken)
     {
+        await ExigirAccesoAsync(id, permitirTitular: false, cancellationToken);
         return await usuarios.CambiarEstadoAsync(id, true, cancellationToken)
             ? Accepted()
             : NotFound();
@@ -113,6 +136,7 @@ public sealed class UsuariosController(IUsuariosService usuarios) : ControllerBa
         int id,
         CancellationToken cancellationToken)
     {
+        await ExigirAccesoAsync(id, permitirTitular: false, cancellationToken);
         await usuarios.SolicitarRestablecimientoContrasenaAsync(id, cancellationToken);
         return Accepted();
     }
@@ -125,6 +149,7 @@ public sealed class UsuariosController(IUsuariosService usuarios) : ControllerBa
         ActualizarPerfilUsuarioRequest request,
         CancellationToken cancellationToken)
     {
+        await ExigirTitularAsync(id, cancellationToken);
         var usuario = await usuarios.ActualizarPerfilAsync(id, request, cancellationToken);
         return usuario is null ? NotFound() : Ok(usuario);
     }
@@ -138,8 +163,69 @@ public sealed class UsuariosController(IUsuariosService usuarios) : ControllerBa
         CambiarContrasenaUsuarioRequest request,
         CancellationToken cancellationToken)
     {
+        await ExigirTitularAsync(id, cancellationToken);
         return await usuarios.CambiarContrasenaAsync(id, request, cancellationToken)
             ? NoContent()
             : NotFound();
     }
+
+    private async Task<Usuario> ObtenerActorAsync(CancellationToken cancellationToken) =>
+        await db.ObtenerActorAsync(User, cancellationToken)
+        ?? throw new UsuarioServiceException(
+            StatusCodes.Status401Unauthorized,
+            "La sesión no corresponde a una cuenta activa.");
+
+    private async Task<Usuario> ExigirGestorAsync(CancellationToken cancellationToken)
+    {
+        var actor = await ObtenerActorAsync(cancellationToken);
+        return ReglasAsignacion.EsSuperUsuario(actor.Rol.NombreRol)
+            || ReglasAsignacion.EsAdministrador(actor.Rol.NombreRol)
+                ? actor
+                : throw SinPermiso("No tienes permiso para gestionar usuarios.");
+    }
+
+    // Una cuenta fuera del alcance se responde igual que una inexistente.
+    private async Task<Usuario> ExigirAccesoAsync(
+        int id,
+        bool permitirTitular,
+        CancellationToken cancellationToken)
+    {
+        var actor = await ObtenerActorAsync(cancellationToken);
+        if (permitirTitular && actor.IdUsuario == id) return actor;
+        actor = await ExigirGestorAsync(cancellationToken);
+        var cuenta = await db.Usuarios.AsNoTracking()
+            .Where(item => item.IdUsuario == id)
+            .Select(item => new { item.Rol.NombreRol, item.IdFacultad })
+            .FirstOrDefaultAsync(cancellationToken);
+        return cuenta is not null && PuedeAdministrar(actor, cuenta.NombreRol, cuenta.IdFacultad)
+            ? actor
+            : throw new UsuarioServiceException(StatusCodes.Status404NotFound, "No se encontró el usuario.");
+    }
+
+    // Impide crear una cuenta, o convertir una existente, en algo que el actor no podría administrar.
+    private async Task ExigirDestinoPermitidoAsync(
+        Usuario actor,
+        int idRol,
+        int? idFacultad,
+        CancellationToken cancellationToken)
+    {
+        var rol = await db.Roles.AsNoTracking()
+            .Where(item => item.IdRol == idRol)
+            .Select(item => item.NombreRol)
+            .FirstOrDefaultAsync(cancellationToken);
+        if (!PuedeAdministrar(actor, rol, idFacultad))
+            throw SinPermiso("Solo puedes asignar el rol de usuario estándar dentro de tu facultad.");
+    }
+
+    private async Task ExigirTitularAsync(int id, CancellationToken cancellationToken)
+    {
+        if ((await ObtenerActorAsync(cancellationToken)).IdUsuario != id)
+            throw SinPermiso("Solo el titular puede modificar estos datos.");
+    }
+
+    private static bool PuedeAdministrar(Usuario actor, string? rol, int? idFacultad) =>
+        ReglasAsignacion.PuedeAdministrarCuenta(actor.Rol.NombreRol, actor.IdFacultad, rol, idFacultad);
+
+    private static UsuarioServiceException SinPermiso(string mensaje) =>
+        new(StatusCodes.Status403Forbidden, mensaje);
 }

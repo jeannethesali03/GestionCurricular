@@ -1,5 +1,3 @@
-using System.Security.Cryptography;
-using System.Text;
 using GestionCurricular.Domain.Entities;
 using GestionCurricular.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -8,11 +6,9 @@ namespace GestionCurricular.Api.Services;
 
 public sealed class DesactivacionesUniversidadService(
     GestionCurricularDbContext db,
-    IEmailSender emailSender) : IDesactivacionesUniversidadService
+    CodigosDesactivacionService codigos) : IDesactivacionesUniversidadService
 {
-    private const int CodigoValidezMinutos = 10;
-    private const int MaximoIntentos = 5;
-    private const int IteracionesDerivacion = 100_000;
+    private static readonly TimeSpan ValidezCodigoPlan = TimeSpan.FromHours(24);
 
     public async Task SolicitarCodigoAsync(
         string tipoEntidad,
@@ -31,69 +27,13 @@ public sealed class DesactivacionesUniversidadService(
                 "La entidad no existe o ya está desactivada.");
         }
 
-        var prefijo = $"{tipoEntidad}:{idEntidad}:";
-        var ahora = DateTime.UtcNow;
-        var codigoVigente = await db.TokensAutenticacion.AnyAsync(token =>
-            token.IdUsuario == idUsuario
-            && token.TipoToken == TipoTokenAutenticacion.CodigoDesactivacion
-            && token.Token.StartsWith(prefijo)
-            && token.Consumido != true
-            && token.Intentos < MaximoIntentos
-            && token.Expiracion > ahora,
-            cancellationToken);
-        if (codigoVigente)
-        {
-            throw new UsuarioServiceException(
-                StatusCodes.Status429TooManyRequests,
-                "Ya se envió un código para esta entidad. Espera a que venza antes de solicitar otro.");
-        }
-
-        var anteriores = await db.TokensAutenticacion
-            .Where(token => token.IdUsuario == idUsuario
-                && token.TipoToken == TipoTokenAutenticacion.CodigoDesactivacion
-                && token.Token.StartsWith(prefijo)
-                && token.Consumido != true)
-            .ToListAsync(cancellationToken);
-        foreach (var anterior in anteriores)
-        {
-            anterior.Consumido = true;
-        }
-
-        var codigo = RandomNumberGenerator.GetInt32(0, 1_000_000).ToString("D6");
-        var sal = RandomNumberGenerator.GetBytes(16);
-        var hash = DerivarCodigo(codigo, sal);
-        var tokenDesactivacion = $"{prefijo}{Convert.ToHexString(sal)}:{Convert.ToHexString(hash)}";
-        db.TokensAutenticacion.Add(new TokenAutenticacion
-        {
-            IdUsuario = idUsuario,
-            Token = tokenDesactivacion,
-            TipoToken = TipoTokenAutenticacion.CodigoDesactivacion,
-            Expiracion = DateTime.UtcNow.AddMinutes(CodigoValidezMinutos),
-            Consumido = false,
-            Intentos = 0
-        });
-        await db.SaveChangesAsync(cancellationToken);
-
-        try
-        {
-            await emailSender.EnviarCodigoDesactivacionAsync(
-                usuario.Correo,
-                usuario.NombreCompleto,
-                codigo,
-                EtiquetaEntidad(tipoEntidad),
-                nombreEntidad,
-                cancellationToken);
-        }
-        catch
-        {
-            // Si el correo no salió (error o solicitud cancelada), el código no debe quedar vigente.
-            await db.TokensAutenticacion
-                .Where(token => token.Token == tokenDesactivacion)
-                .ExecuteUpdateAsync(
-                    setters => setters.SetProperty(token => token.Consumido, true),
-                    CancellationToken.None);
-            throw;
-        }
+        await codigos.SolicitarAsync(
+            usuario,
+            $"{tipoEntidad}:{idEntidad}:",
+            EtiquetaEntidad(tipoEntidad),
+            nombreEntidad,
+            cancellationToken,
+            tipoEntidad == "plan" ? ValidezCodigoPlan : null);
     }
 
     public async Task DesactivarAsync(
@@ -109,68 +49,10 @@ public sealed class DesactivacionesUniversidadService(
         await ValidarPadreActivoAsync(tipoEntidad, idEntidad, cancellationToken);
 
         var prefijo = $"{tipoEntidad}:{idEntidad}:";
-        var ahora = DateTime.UtcNow;
-        var token = await db.TokensAutenticacion.AsNoTracking()
-            .Where(item => item.IdUsuario == idUsuario
-                && item.TipoToken == TipoTokenAutenticacion.CodigoDesactivacion
-                && item.Token.StartsWith(prefijo)
-                && item.Consumido != true
-                && item.Intentos < MaximoIntentos
-                && item.Expiracion > ahora)
-            .OrderByDescending(item => item.IdToken)
-            .FirstOrDefaultAsync(cancellationToken);
-        if (token is null)
-        {
-            throw new UsuarioServiceException(
-                StatusCodes.Status400BadRequest,
-                "El código no existe, venció o ya fue utilizado. Solicita uno nuevo.");
-        }
-
-        if (!CodigoValido(token.Token, codigo))
-        {
-            var intentosActualizados = await db.TokensAutenticacion
-                .Where(item => item.IdToken == token.IdToken
-                    && item.Consumido != true
-                    && item.Intentos < MaximoIntentos)
-                .ExecuteUpdateAsync(
-                    setters => setters.SetProperty(
-                        item => item.Intentos,
-                        item => item.Intentos + 1),
-                    cancellationToken);
-            if (intentosActualizados == 1 && token.Intentos + 1 >= MaximoIntentos)
-            {
-                await db.TokensAutenticacion
-                    .Where(item => item.IdToken == token.IdToken)
-                    .ExecuteUpdateAsync(
-                        setters => setters.SetProperty(item => item.Consumido, true),
-                        cancellationToken);
-            }
-
-            await transaction.CommitAsync(cancellationToken);
-            throw new UsuarioServiceException(
-                StatusCodes.Status400BadRequest,
-                intentosActualizados == 1 && token.Intentos + 1 >= MaximoIntentos
-                    ? "Se agotaron los intentos. Solicita un nuevo código."
-                    : "El código ingresado no es válido.");
-        }
-
-        var consumido = await db.TokensAutenticacion
-            .Where(item => item.IdToken == token.IdToken
-                && item.Consumido != true
-                && item.Intentos < MaximoIntentos
-                && item.Expiracion > ahora)
-            .ExecuteUpdateAsync(
-                setters => setters.SetProperty(item => item.Consumido, true),
-                cancellationToken);
-        if (consumido != 1)
-        {
-            throw new UsuarioServiceException(
-                StatusCodes.Status400BadRequest,
-                "El código ya fue utilizado o venció. Solicita uno nuevo.");
-        }
+        await codigos.ConsumirAsync(idUsuario, prefijo, codigo, cancellationToken);
 
         await DesactivarJerarquiaAsync(tipoEntidad, idEntidad, cancellationToken);
-        await InvalidarCodigosAsync(prefijo, cancellationToken);
+        await codigos.InvalidarAsync(prefijo, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
     }
@@ -244,22 +126,21 @@ public sealed class DesactivacionesUniversidadService(
                 asignatura.EstadoAsignatura = EstadoAsignatura.Activo;
                 break;
             }
+            case "plan":
+            {
+                var plan = await db.PlanesEstudio.FindAsync([idEntidad], cancellationToken);
+                if (plan is null) throw EntidadNoEncontrada(tipoEntidad);
+                // Un plan activo conserva su estado; el reactivado vuelve a revisarse desde borrador.
+                if (plan.EstadoPlan == EstadoPlanEstudio.Desactivado)
+                    plan.EstadoPlan = EstadoPlanEstudio.Borrador;
+                break;
+            }
         }
 
-        await InvalidarCodigosAsync($"{tipoEntidad}:{idEntidad}:", cancellationToken);
+        await codigos.InvalidarAsync($"{tipoEntidad}:{idEntidad}:", cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
     }
-
-    // Tras cambiar el estado de la entidad, ningún código anterior sigue siendo válido.
-    private Task<int> InvalidarCodigosAsync(string prefijo, CancellationToken cancellationToken) =>
-        db.TokensAutenticacion
-            .Where(token => token.TipoToken == TipoTokenAutenticacion.CodigoDesactivacion
-                && token.Token.StartsWith(prefijo)
-                && token.Consumido != true)
-            .ExecuteUpdateAsync(
-                setters => setters.SetProperty(token => token.Consumido, true),
-                cancellationToken);
 
     private async Task DesactivarJerarquiaAsync(
         string tipoEntidad,
@@ -280,14 +161,14 @@ public sealed class DesactivacionesUniversidadService(
                     .Where(item => item.IdSede == idEntidad)
                     .Select(item => item.IdFacultad)
                     .ToArrayAsync(cancellationToken);
-                await db.Facultades
+                var facultades = await db.Facultades
                     .Where(item => facultadIds.Contains(item.IdFacultad)
                         && item.EstadoRegistro == EstadoRegistro.Activo)
-                    .ExecuteUpdateAsync(
-                        setters => setters.SetProperty(
-                            item => item.EstadoRegistro,
-                            EstadoRegistro.Inactivo),
-                        cancellationToken);
+                    .ToListAsync(cancellationToken);
+                foreach (var facultad in facultades)
+                {
+                    facultad.EstadoRegistro = EstadoRegistro.Inactivo;
+                }
 
                 carreraIds = await db.Carreras
                     .Where(item => facultadIds.Contains(item.IdFacultad))
@@ -332,6 +213,14 @@ public sealed class DesactivacionesUniversidadService(
                 if (asignatura.EstadoAsignatura != EstadoAsignatura.Activo)
                     throw EntidadYaInactiva(tipoEntidad);
                 asignatura.EstadoAsignatura = EstadoAsignatura.Inactivo;
+                break;
+            }
+            case "plan":
+            {
+                var plan = await db.PlanesEstudio.FindAsync([idEntidad], cancellationToken);
+                if (plan is null) throw EntidadNoEncontrada(tipoEntidad);
+                if (plan.EstadoPlan == EstadoPlanEstudio.Desactivado) throw EntidadYaInactiva(tipoEntidad);
+                plan.EstadoPlan = EstadoPlanEstudio.Desactivado;
                 break;
             }
         }
@@ -405,14 +294,15 @@ public sealed class DesactivacionesUniversidadService(
             .ToArrayAsync(cancellationToken);
         if (idUsuarios.Length == 0) return;
 
-        await db.Usuarios
+        var usuarios = await db.Usuarios
             .Where(usuario => idUsuarios.Contains(usuario.IdUsuario)
                 && usuario.EstadoCuenta == EstadoCuenta.Activo)
-            .ExecuteUpdateAsync(
-                setters => setters.SetProperty(
-                    usuario => usuario.EstadoCuenta,
-                    EstadoCuenta.Inactivo),
-                cancellationToken);
+            .ToListAsync(cancellationToken);
+        foreach (var usuario in usuarios)
+        {
+            usuario.EstadoCuenta = EstadoCuenta.Inactivo;
+        }
+
         await db.TokensAutenticacion
             .Where(token => idUsuarios.Contains(token.IdUsuario) && token.Consumido != true)
             .ExecuteUpdateAsync(
@@ -456,9 +346,21 @@ public sealed class DesactivacionesUniversidadService(
                 && item.Facultad.EstadoRegistro == EstadoRegistro.Activo
                 && item.Facultad.Sede.EstadoRegistro == EstadoRegistro.Activo,
                 cancellationToken),
+            "plan" => !await db.PlanesEstudio.AnyAsync(item =>
+                item.IdPlan == idEntidad
+                && (item.Carrera.EstadoRegistro != EstadoRegistro.Activo
+                    || item.Carrera.Facultad.EstadoRegistro != EstadoRegistro.Activo
+                    || item.Carrera.Facultad.Sede.EstadoRegistro != EstadoRegistro.Activo),
+                cancellationToken),
             _ => true
         };
 
+        if (!padreActivo && tipoEntidad == "plan")
+        {
+            throw new UsuarioServiceException(
+                StatusCodes.Status409Conflict,
+                "No se puede modificar el plan porque su carrera, facultad o sede está inactiva.");
+        }
         if (!padreActivo)
         {
             throw new UsuarioServiceException(
@@ -485,44 +387,17 @@ public sealed class DesactivacionesUniversidadService(
             "asignatura" => await db.Asignaturas.Where(item =>
                     item.IdAsignatura == idEntidad && item.EstadoAsignatura == EstadoAsignatura.Activo)
                 .Select(item => item.NombreAsignatura).FirstOrDefaultAsync(cancellationToken),
+            "plan" => await db.PlanesEstudio.Where(item =>
+                    item.IdPlan == idEntidad
+                    && (item.EstadoPlan == null || item.EstadoPlan != EstadoPlanEstudio.Desactivado))
+                .Select(item => item.Carrera.NombreCarrera + " (" + item.CicloInicio + " a " + item.CicloFin + ")")
+                .FirstOrDefaultAsync(cancellationToken),
             _ => null
         };
 
-    private static byte[] DerivarCodigo(string codigo, byte[] sal) =>
-        Rfc2898DeriveBytes.Pbkdf2(
-            Encoding.UTF8.GetBytes(codigo),
-            sal,
-            IteracionesDerivacion,
-            HashAlgorithmName.SHA256,
-            32);
-
-    private static bool CodigoValido(string token, string codigo)
-    {
-        var partes = token.Split(':');
-        if (partes.Length != 4) return false;
-
-        byte[] sal;
-        byte[] hashEsperado;
-        try
-        {
-            sal = Convert.FromHexString(partes[2]);
-            hashEsperado = Convert.FromHexString(partes[3]);
-        }
-        catch (FormatException)
-        {
-            return false;
-        }
-
-        if (sal.Length != 16 || hashEsperado.Length != 32) return false;
-
-        return CryptographicOperations.FixedTimeEquals(
-            DerivarCodigo(codigo, sal),
-            hashEsperado);
-    }
-
     private static void ValidarTipo(string tipoEntidad)
     {
-        if (tipoEntidad is not ("sede" or "facultad" or "carrera" or "asignatura"))
+        if (tipoEntidad is not ("sede" or "facultad" or "carrera" or "asignatura" or "plan"))
         {
             throw new UsuarioServiceException(
                 StatusCodes.Status400BadRequest,
@@ -536,12 +411,17 @@ public sealed class DesactivacionesUniversidadService(
         "facultad" => "facultad",
         "carrera" => "carrera",
         "asignatura" => "asignatura",
+        "plan" => "plan de estudio",
         _ => "entidad"
     };
 
     private static UsuarioServiceException EntidadNoEncontrada(string tipoEntidad) =>
-        new(StatusCodes.Status404NotFound, $"No se encontró la {EtiquetaEntidad(tipoEntidad)}.");
+        new(StatusCodes.Status404NotFound, tipoEntidad == "plan"
+            ? "No se encontró el plan de estudio."
+            : $"No se encontró la {EtiquetaEntidad(tipoEntidad)}.");
 
     private static UsuarioServiceException EntidadYaInactiva(string tipoEntidad) =>
-        new(StatusCodes.Status409Conflict, $"La {EtiquetaEntidad(tipoEntidad)} ya está desactivada.");
+        new(StatusCodes.Status409Conflict, tipoEntidad == "plan"
+            ? "El plan de estudio ya está desactivado."
+            : $"La {EtiquetaEntidad(tipoEntidad)} ya está desactivada.");
 }

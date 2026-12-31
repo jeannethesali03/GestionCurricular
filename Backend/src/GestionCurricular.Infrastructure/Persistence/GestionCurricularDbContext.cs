@@ -134,13 +134,33 @@ public class GestionCurricularDbContext : DbContext
         var estadoRegistroConverter = new ValueConverter<EstadoRegistro, string>(
             value => EstadoRegistroToDatabase(value),
             value => EstadoRegistroFromDatabase(value));
-        foreach (var tipoEntidad in new[] { typeof(Sede), typeof(Facultad), typeof(Carrera) })
+        foreach (var tipoEntidad in new[]
+        {
+            typeof(Sede), typeof(Facultad), typeof(Carrera),
+            typeof(UsuarioParticipantePlan), typeof(UsuarioParticipanteAsignatura)
+        })
         {
             modelBuilder.Entity(tipoEntidad)
                 .Property(nameof(Sede.EstadoRegistro))
                 .HasConversion(estadoRegistroConverter)
                 .HasDefaultValueSql("'activo'");
         }
+
+        // Solo las asignaciones vigentes otorgan acceso: activas y con el usuario en la misma
+        // facultad del plan o asignatura. El módulo de asignaciones usa IgnoreQueryFilters.
+        modelBuilder.Entity<UsuarioParticipantePlan>()
+            .HasQueryFilter(entity => entity.EstadoRegistro == EstadoRegistro.Activo
+                && entity.Usuario.IdFacultad == entity.PlanEstudio.Carrera.IdFacultad);
+        modelBuilder.Entity<UsuarioParticipanteAsignatura>()
+            .HasQueryFilter(entity => entity.EstadoRegistro == EstadoRegistro.Activo
+                && entity.Usuario.IdFacultad != null
+                && entity.Usuario.IdFacultad == entity.Asignatura.IdFacultad);
+        modelBuilder.Entity<UsuarioParticipantePlan>()
+            .HasIndex(entity => new { entity.IdPlan, entity.IdUsuario })
+            .IsUnique();
+        modelBuilder.Entity<UsuarioParticipanteAsignatura>()
+            .HasIndex(entity => new { entity.IdAsignatura, entity.IdUsuario })
+            .IsUnique();
 
         modelBuilder.Entity<Facultad>()
             .HasOne(entity => entity.Sede)

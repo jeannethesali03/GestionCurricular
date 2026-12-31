@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { Mail, Lock, Eye, EyeOff } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import logoUnicaes from "../../assets/logoUNICAES.png";
@@ -13,6 +13,9 @@ export const LoginPage: React.FC = () => {
 
   const { login } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
+  const contrasenaActualizada =
+    (location.state as { contrasenaActualizada?: boolean } | null)?.contrasenaActualizada === true;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -69,6 +72,12 @@ export const LoginPage: React.FC = () => {
             <br />
             trabajar
           </p>
+
+          {contrasenaActualizada && !error && (
+            <div role="status" className="w-full mb-4 p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs text-center">
+              Tu contraseña fue actualizada. Inicia sesión con la nueva.
+            </div>
+          )}
 
           {error && (
             <div className="w-full mb-4 p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs text-center">
@@ -129,7 +138,7 @@ export const LoginPage: React.FC = () => {
               <div className="flex justify-end mt-1.5">
                 <button
                   type="button"
-                  onClick={() => alert('Contacta al Superusuario o Soporte TI para restablecer tu contraseña.')}
+                  onClick={() => navigate('/recuperar-contrasena')}
                   className="text-[#2B70C9] hover:underline text-xs font-medium cursor-pointer"
                 >
                   ¿Olvidaste tu contraseña?

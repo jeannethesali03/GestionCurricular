@@ -2,6 +2,7 @@ using GestionCurricular.Domain.Entities;
 using GestionCurricular.Infrastructure.Persistence;
 using GestionCurricular.Api.Middleware;
 using GestionCurricular.Api.Services;
+using GestionCurricular.Api.Services.Auditoria;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -48,6 +49,12 @@ builder.Services.AddAuthorization();
 builder.Services.AddScoped<IPasswordHasher<Usuario>, PasswordHasher<Usuario>>();
 builder.Services.AddScoped<IUsuariosService, UsuariosService>();
 builder.Services.AddScoped<IEmailSender, SmtpEmailSender>();
+builder.Services.AddHttpContextAccessor();
+builder.Services.AddScoped<RegistradorCambios>();
+builder.Services.AddScoped<CodigosDesactivacionService>();
+builder.Services.AddMemoryCache();
+builder.Services.AddScoped<RecuperacionContrasenaService>();
+builder.Services.AddScoped<AsignacionesService>();
 builder.Services.AddScoped<IDesactivacionesUniversidadService, DesactivacionesUniversidadService>();
 builder.Services.AddSingleton<AsignaturaEdicionLockService>();
 builder.Services.AddSingleton<PlanEdicionLockService>();
@@ -63,7 +70,9 @@ var connectionString =
         "No se configuró la conexión a MySQL.");
 
 builder.Services.AddDbContext<GestionCurricularDbContext>(
-    options => options.UseMySQL(connectionString));
+    (services, options) => options
+        .UseMySQL(connectionString)
+        .AddInterceptors(services.GetRequiredService<RegistradorCambios>()));
 
 var app = builder.Build();
 

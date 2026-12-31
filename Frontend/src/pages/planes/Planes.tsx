@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Search, ShieldCheck, Plus, Edit3, RotateCcw, X } from 'lucide-react';
+import { Search, ShieldCheck, Plus, Edit3, Eye, Power, RotateCcw, Trash2, X } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { ModalConfirmarConCodigo } from '../../components/modals/ModalConfirmarConCodigo';
 import { planesApi, type PlanEstudioApi } from '../../services/planesApi';
 
 export interface PlanEstudio {
@@ -15,7 +16,7 @@ export interface PlanEstudio {
   porcentaje: number;
   seccionesCompletas: number;
   seccionesTotal: number;
-  estado: 'Borrador' | 'En Revisión' | 'Aprobado';
+  estado: 'Borrador' | 'En Revisión' | 'Aprobado' | 'Desactivado';
   asignaturasVinculadas: number;
 }
 
@@ -38,6 +39,11 @@ export const Planes: React.FC = () => {
   const [modalAbierto, setModalAbierto] = useState<boolean>(false);
   const [planSeleccionado, setPlanSeleccionado] = useState<PlanEstudio | null>(null);
   const [nuevoEstado, setNuevoEstado] = useState<'Borrador' | 'En Revisión' | 'Aprobado'>('Borrador');
+  const [porDesactivar, setPorDesactivar] = useState<PlanEstudio | null>(null);
+  const [porReactivar, setPorReactivar] = useState<PlanEstudio | null>(null);
+  const [reactivando, setReactivando] = useState(false);
+  const [errorReactivar, setErrorReactivar] = useState('');
+
   useEffect(() => {
     if (!user) return;
     let vigente = true;
@@ -50,17 +56,19 @@ export const Planes: React.FC = () => {
           codigo: `Plan ${plan.idPlan}`,
           version: `${plan.cicloInicio}–${plan.cicloFin}`,
           facultad: plan.nombreFacultad || user.facultadNombre || 'Sin facultad',
-          asignadoANombre: rolActual === 'USUARIO_ESTANDAR' || rolActual === 'USUARIO' ? user.nombre : undefined,
+          asignadoANombre: rolActual === 'USUARIO_ESTANDAR' || rolActual === 'USUARIO' ? user.nombre : plan.asignados?.join(', '),
           asignadoAUsuarioId: rolActual === 'USUARIO_ESTANDAR' || rolActual === 'USUARIO' ? user.id : undefined,
-          porcentaje: 0,
-          seccionesCompletas: 0,
-          seccionesTotal: 17,
-          estado: plan.estadoPlan === 'aprobado'
+          porcentaje: Math.round(((plan.seccionesCompletas?.length ?? 0) / plan.seccionesTotal) * 100),
+          seccionesCompletas: plan.seccionesCompletas?.length ?? 0,
+          seccionesTotal: plan.seccionesTotal,
+          estado: plan.estadoPlan === 'desactivado'
+            ? 'Desactivado'
+            : plan.estadoPlan === 'aprobado'
             ? 'Aprobado'
             : plan.estadoPlan === 'en_revision'
               ? 'En Revisión'
               : 'Borrador',
-          asignaturasVinculadas: 0,
+          asignaturasVinculadas: plan.asignaturasVinculadas,
         }));
         setPlanes(convertidos);
       })
@@ -94,7 +102,9 @@ export const Planes: React.FC = () => {
         estadoFiltro === 'Todos' || plan.estado === estadoFiltro;
 
       return coincideTexto && coincideRolYFacultad && coincideEstado;
-    });
+    })
+      // Los desactivados van al final; entre los demás se conserva el orden.
+      .sort((a, b) => Number(a.estado === 'Desactivado') - Number(b.estado === 'Desactivado'));
   }, [planes, busqueda, facultadFiltroActual, estadoFiltro, user, rolActual]);
 
   if (!user) return null;
@@ -124,7 +134,7 @@ export const Planes: React.FC = () => {
 
   const abrirModalEstado = (plan: PlanEstudio) => {
     setPlanSeleccionado(plan);
-    setNuevoEstado(plan.estado);
+    if (plan.estado !== 'Desactivado') setNuevoEstado(plan.estado);
     setModalAbierto(true);
   };
 
@@ -145,12 +155,38 @@ export const Planes: React.FC = () => {
     }
   };
 
+  const actualizarEstado = (id: string, estado: PlanEstudio['estado']) =>
+    setPlanes((actuales) => actuales.map((plan) => (plan.id === id ? { ...plan, estado } : plan)));
+
+  const reactivar = async () => {
+    if (!porReactivar) return;
+    setErrorReactivar('');
+    setReactivando(true);
+    try {
+      await planesApi.activar(Number(porReactivar.id));
+      actualizarEstado(porReactivar.id, 'Borrador');
+      setPorReactivar(null);
+    } catch (causa) {
+      setErrorReactivar(causa instanceof Error ? causa.message : 'No se pudo reactivar el plan.');
+    } finally {
+      setReactivando(false);
+    }
+  };
+
   const renderizarEstado = (estado: PlanEstudio['estado']) => {
     if (estado === 'Borrador') {
       return (
         <span className="inline-flex items-center gap-1.5 text-xs text-gray-500 font-medium">
           <span className="w-2 h-2 rounded-full bg-gray-400" />
           Borrador
+        </span>
+      );
+    }
+    if (estado === 'Desactivado') {
+      return (
+        <span className="inline-flex items-center gap-1.5 text-xs text-gray-400 font-medium">
+          <span className="w-2 h-2 rounded-full bg-gray-300" />
+          Desactivado
         </span>
       );
     }
@@ -285,6 +321,7 @@ export const Planes: React.FC = () => {
               <option value="Borrador">Borrador</option>
               <option value="En Revisión">En Revisión</option>
               <option value="Aprobado">Aprobado</option>
+              {rolActual === 'SUPER_USUARIO' && <option value="Desactivado">Desactivado</option>}
             </select>
           </div>
         </div>
@@ -317,9 +354,9 @@ export const Planes: React.FC = () => {
                 </tr>
               ) : (
                 planesFiltrados.map((plan) => (
-                  <tr key={plan.id} className="hover:bg-gray-50/70 transition">
+                  <tr key={plan.id} className={`hover:bg-gray-50/70 transition ${plan.estado === 'Desactivado' ? 'bg-gray-50/60' : ''}`}>
                     <td className="py-4 px-5">
-                      <p className="font-bold text-gray-900">{plan.nombre}</p>
+                      <p className={`font-bold ${plan.estado === 'Desactivado' ? 'text-gray-400' : 'text-gray-900'}`}>{plan.nombre}</p>
                       <p className="text-[11px] text-gray-500 mt-0.5">
                         {plan.codigo} · {plan.version}
                       </p>
@@ -334,27 +371,60 @@ export const Planes: React.FC = () => {
                     <td className="py-4 px-4">{renderizarEstado(plan.estado)}</td>
                     <td className="py-4 px-5">
                       <div className="flex items-center gap-3">
-                        {/* Editar contenido: Visible para TODOS */}
                         <button
                           type="button"
-                          onClick={() => navigate(`/planes/${plan.id}`)}
-                          title="Editar plan"
-                          aria-label="Editar plan"
-                          className="text-amber-600 hover:text-amber-800 transition cursor-pointer p-1"
+                          onClick={() => navigate(`/planes/${plan.id}/ver`)}
+                          title="Ver plan"
+                          aria-label={`Ver plan ${plan.nombre}`}
+                          className="text-[#050758] hover:text-[#090c7a] transition cursor-pointer p-1"
                         >
-                          <Edit3 className="w-4 h-4" />
+                          <Eye className="w-4 h-4" />
                         </button>
 
-                        {/* Cambiar estado: EXCLUSIVO para SUPER_USUARIO */}
-                        {rolActual === 'SUPER_USUARIO' && (
+                        {plan.estado !== 'Desactivado' && (
                           <button
                             type="button"
-                            onClick={() => abrirModalEstado(plan)}
-                            title="Cambiar estado del plan"
-                            aria-label="Cambiar estado del plan"
+                            onClick={() => navigate(`/planes/${plan.id}`)}
+                            title="Editar plan"
+                            aria-label={`Editar plan ${plan.nombre}`}
+                            className="text-amber-600 hover:text-amber-800 transition cursor-pointer p-1"
+                          >
+                            <Edit3 className="w-4 h-4" />
+                          </button>
+                        )}
+
+                        {/* Cambiar estado, eliminar (desactivar) y reactivar: solo SUPER_USUARIO */}
+                        {rolActual === 'SUPER_USUARIO' && plan.estado !== 'Desactivado' && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => abrirModalEstado(plan)}
+                              title="Cambiar estado del plan"
+                              aria-label={`Cambiar estado del plan ${plan.nombre}`}
+                              className="text-emerald-600 hover:text-emerald-800 transition cursor-pointer p-1"
+                            >
+                              <RotateCcw className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setPorDesactivar(plan)}
+                              title="Eliminar plan (se desactivará)"
+                              aria-label={`Eliminar plan ${plan.nombre}`}
+                              className="text-red-500 hover:text-red-700 transition cursor-pointer p-1"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </>
+                        )}
+                        {rolActual === 'SUPER_USUARIO' && plan.estado === 'Desactivado' && (
+                          <button
+                            type="button"
+                            onClick={() => { setErrorReactivar(''); setPorReactivar(plan); }}
+                            title="Reactivar plan"
+                            aria-label={`Reactivar plan ${plan.nombre}`}
                             className="text-emerald-600 hover:text-emerald-800 transition cursor-pointer p-1"
                           >
-                            <RotateCcw className="w-4 h-4" />
+                            <Power className="w-4 h-4" />
                           </button>
                         )}
                       </div>
@@ -424,6 +494,64 @@ export const Planes: React.FC = () => {
                 className="px-4 py-2 rounded-xl text-xs font-bold text-white bg-[#050758] hover:bg-[#090c7a] shadow-sm cursor-pointer transition"
               >
                 Guardar Cambios
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {porDesactivar && (
+        <ModalConfirmarConCodigo
+          titulo="Eliminar plan de estudio"
+          descripcion="El plan no se borra: se desactivará, conservará sus datos y quedará al final del listado."
+          elemento={`${porDesactivar.nombre} · ${porDesactivar.codigo}`}
+          detalleElemento={`${porDesactivar.version} · Facultad: ${porDesactivar.facultad}`}
+          pregunta="¿Deseas desactivarlo? Te enviaremos un código a tu correo para confirmar. Podrás reactivarlo después."
+          validez="24 horas"
+          solicitarCodigo={() => planesApi.solicitarCodigoDesactivacion(Number(porDesactivar.id))}
+          confirmar={(codigo) => planesApi.desactivar(Number(porDesactivar.id), codigo)}
+          onCerrar={() => setPorDesactivar(null)}
+          onConfirmado={() => {
+            actualizarEstado(porDesactivar.id, 'Desactivado');
+            setPorDesactivar(null);
+          }}
+        />
+      )}
+
+      {porReactivar && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="titulo-reactivar-plan"
+            className="w-full max-w-md bg-white rounded-2xl border border-gray-200 p-6 shadow-xl space-y-4"
+          >
+            <h3 id="titulo-reactivar-plan" className="text-base font-bold text-[#050758]">Reactivar plan de estudio</h3>
+            <p className="text-sm text-gray-600">
+              ¿Deseas reactivar <strong>{porReactivar.nombre}</strong> ({porReactivar.codigo})? Volverá al
+              listado como <strong>Borrador</strong> y podrá editarse de nuevo.
+            </p>
+            {errorReactivar && (
+              <div role="alert" className="bg-red-50 border border-red-200 text-red-700 rounded-xl px-4 py-3">
+                <p className="text-xs font-bold">{errorReactivar}</p>
+              </div>
+            )}
+            <div className="flex justify-end gap-3 pt-2">
+              <button
+                type="button"
+                disabled={reactivando}
+                onClick={() => setPorReactivar(null)}
+                className="bg-white border border-gray-300 hover:bg-gray-50 text-gray-700 text-xs font-bold px-5 py-3 rounded-xl disabled:opacity-50 cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={reactivando}
+                onClick={() => void reactivar()}
+                className="bg-[#050758] hover:bg-[#090c7a] text-white text-xs font-bold px-5 py-3 rounded-xl disabled:opacity-50 cursor-pointer"
+              >
+                {reactivando ? 'Reactivando...' : 'Sí, reactivar'}
               </button>
             </div>
           </div>

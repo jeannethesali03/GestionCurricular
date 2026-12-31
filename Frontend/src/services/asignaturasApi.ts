@@ -26,9 +26,12 @@ export interface AsignaturaApi {
   responsable: string | null;
   seccionesCompletas: number;
   seccionesTotal: number;
-  asignadaPorPlan: boolean;
-  asignadaDirectamente: boolean;
 }
+
+export type PrerrequisitoOpcionApi = Pick<
+  AsignaturaApi,
+  'idAsignatura' | 'codigoAsignatura' | 'nombreAsignatura' | 'nombreFacultad'
+>;
 
 export interface AsignaturaDetalleApi {
   asignatura: AsignaturaApi;
@@ -41,6 +44,10 @@ export interface AsignaturaDetalleApi {
     estadoPlan: string;
     numeroCiclo: number;
     numeroOrden: number;
+    /** Posición de la asignatura en todo el plan. */
+    correlativo: number;
+    modalidad: AsignaturaApi['modalidad'];
+    nombreFacultad: string | null;
   }[];
   carreras: { idCarrera: number; nombreCarrera: string }[];
   participantes: { idUsuario: number; nombreCompleto: string; correo: string }[];
@@ -125,6 +132,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const asignaturasApi = {
+  listarPrerrequisitosDisponibles: (id: number) =>
+    request<PrerrequisitoOpcionApi[]>(`/api/asignaturas/${id}/prerrequisitos-disponibles`),
   obtenerBloqueos: (id: number) =>
     request<Record<string, string>>(`/api/asignaturas/${id}/bloqueos`),
   adquirirBloqueo: (id: number, vista: string) =>

@@ -371,12 +371,10 @@ export const CrearUsuario: React.FC = () => {
               onChange={(e) => setIdFacultad(e.target.value)}
               className="w-full border border-gray-200 rounded-xl px-4 py-3 text-xs text-gray-800 font-medium bg-white focus:outline-none focus:border-[#050758] cursor-pointer disabled:bg-gray-50 disabled:text-gray-400 disabled:cursor-not-allowed"
             >
-              {esSuperUsuario ? (
+              {esSuperUsuario && (
                 <option value="">
                   {sedeSeleccionada ? 'Selecciona una facultad' : 'Elige primero una sede'}
                 </option>
-              ) : (
-                <option value="">Sin facultad (Global)</option>
               )}
               {facultadesDisponibles.map((facultad) => (
                 <option key={facultad.idFacultad} value={facultad.idFacultad}>

@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using GestionCurricular.Api.Contracts;
+using GestionCurricular.Api.Services.Auditoria;
 using GestionCurricular.Domain.Entities;
 using GestionCurricular.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Identity;
@@ -11,8 +12,11 @@ namespace GestionCurricular.Api.Services;
 public sealed class UsuariosService(
     GestionCurricularDbContext db,
     IPasswordHasher<Usuario> passwordHasher,
-    IEmailSender emailSender) : IUsuariosService
+    IEmailSender emailSender,
+    RegistradorCambios registrador) : IUsuariosService
 {
+    private const int CambiosRecientes = 10;
+
     public async Task<IReadOnlyList<UsuarioResponse>> ObtenerTodosAsync(
         bool incluirInactivos,
         CancellationToken cancellationToken)
@@ -55,6 +59,7 @@ public sealed class UsuariosService(
 
     public async Task<DetalleUsuarioResponse?> ObtenerDetallesAsync(
         int id,
+        bool incluirHistorial,
         CancellationToken cancellationToken)
     {
         var usuario = await db.Usuarios
@@ -62,7 +67,6 @@ public sealed class UsuariosService(
             .AsSplitQuery()
             .Include(entity => entity.Rol)
             .Include(entity => entity.Facultad)
-            .Include(entity => entity.RegistrosCambios)
             .Include(entity => entity.PlanesParticipados)
                 .ThenInclude(relacion => relacion.PlanEstudio)
                 .ThenInclude(plan => plan.Carrera)
@@ -89,12 +93,24 @@ public sealed class UsuariosService(
                 relacion.Asignatura.CodigoAsignatura,
                 relacion.Asignatura.NombreAsignatura))
             .ToArray();
-        var cambios = usuario.RegistrosCambios
-            .OrderByDescending(registro => registro.FechaHora)
+        var registros = incluirHistorial
+            ? await db.RegistrosCambios.AsNoTracking()
+                .Where(registro => registro.IdUsuario == id)
+                .OrderByDescending(registro => registro.IdRegistroCambio)
+                .Take(CambiosRecientes)
+                .Select(registro => new
+                {
+                    registro.IdRegistroCambio,
+                    registro.TituloCambio,
+                    registro.TipoCambio,
+                    registro.FechaHora
+                })
+                .ToListAsync(cancellationToken)
+            : [];
+        var cambios = registros
             .Select(registro => new CambioUsuarioResponse(
                 registro.IdRegistroCambio,
                 registro.TituloCambio,
-                registro.DetalleCambio,
                 registro.TipoCambio,
                 FechaUtc(registro.FechaHora)))
             .ToArray();
@@ -343,6 +359,7 @@ public sealed class UsuariosService(
         }
 
         await ValidarFacultadActivaAsync(usuario.IdFacultad, cancellationToken);
+        registrador.RegistrarEnNombreDe(usuario.IdUsuario);
         usuario.Password = passwordHasher.HashPassword(usuario, request.NuevaContrasena);
         usuario.EstadoCuenta = EstadoCuenta.Activo;
         await db.SaveChangesAsync(cancellationToken);
@@ -402,7 +419,7 @@ public sealed class UsuariosService(
         {
             throw new UsuarioServiceException(
                 StatusCodes.Status400BadRequest,
-                "El enlace para cambiar la contraseña no es válido, ya fue utilizado o venció.");
+                "La autorización para cambiar la contraseña no es válida, ya fue utilizada o venció. Solicita una nueva.");
         }
 
         var actualizado = await db.TokensAutenticacion
@@ -417,7 +434,7 @@ public sealed class UsuariosService(
         {
             throw new UsuarioServiceException(
                 StatusCodes.Status400BadRequest,
-                "El enlace para cambiar la contraseña no es válido, ya fue utilizado o venció.");
+                "La autorización para cambiar la contraseña no es válida, ya fue utilizada o venció. Solicita una nueva.");
         }
 
         var usuario = await db.Usuarios
@@ -426,12 +443,21 @@ public sealed class UsuariosService(
         {
             throw new UsuarioServiceException(
                 StatusCodes.Status400BadRequest,
-                "El enlace para cambiar la contraseña no es válido, ya fue utilizado o venció.");
+                "La autorización para cambiar la contraseña no es válida, ya fue utilizada o venció. Solicita una nueva.");
         }
 
         await ValidarFacultadActivaAsync(usuario.IdFacultad, cancellationToken);
+        registrador.RegistrarEnNombreDe(usuario.IdUsuario);
         usuario.Password = passwordHasher.HashPassword(usuario, request.NuevaContrasena);
         await db.SaveChangesAsync(cancellationToken);
+        // Ningún otro enlace o código pendiente debe poder cambiar la contraseña recién elegida.
+        await db.TokensAutenticacion
+            .Where(entity => entity.IdUsuario == usuario.IdUsuario
+                && entity.TipoToken == TipoTokenAutenticacion.ResetPassword
+                && entity.Consumido != true)
+            .ExecuteUpdateAsync(
+                setters => setters.SetProperty(entity => entity.Consumido, true),
+                cancellationToken);
         await transaction.CommitAsync(cancellationToken);
     }
 
@@ -511,7 +537,7 @@ public sealed class UsuariosService(
         return token;
     }
 
-    private static string HashToken(string token) =>
+    internal static string HashToken(string token) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
 
     private PasswordVerificationResult VerificarContrasena(Usuario usuario, string contrasena)

@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
-import { flushSync } from 'react-dom';
+import React from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowLeft, Printer, X } from 'lucide-react';
+import { ArrowLeft } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { AccionesDocumento } from '../../components/documento/AccionesDocumento';
+import { Datos, Lista, Seccion, Subtitulo, Texto } from '../../components/documento/Documento';
 import { useAsignaturaDetalle } from '../../hooks/useAsignaturaDetalle';
 import { formatearDuracion } from '../../utils/duracion';
 
@@ -12,66 +13,10 @@ const MODALIDADES = {
   nopresencial: 'No presencial',
 } as const;
 
-type Tipografia = 'Arial' | 'Times New Roman';
-
-const FUENTES: Record<Tipografia, string> = {
-  Arial: 'Arial, Helvetica, sans-serif',
-  'Times New Roman': '"Times New Roman", Times, serif',
-};
-
-// Al imprimir solo queda el documento: se ocultan el menú, el encabezado y los botones.
-const estilosImpresion = (tipografia: Tipografia) => `
-@media print {
-  @page { margin: 2cm; }
-  body *:not(:has(#documento-asignatura)):not(#documento-asignatura):not(#documento-asignatura *) { display: none !important; }
-  body, body *:has(#documento-asignatura) {
-    display: block !important; margin: 0 !important; padding: 0 !important;
-    max-width: none !important; min-height: 0 !important; background: white !important;
-  }
-  #documento-asignatura { border: 0 !important; border-radius: 0 !important; box-shadow: none !important; padding: 0 !important; }
-  #documento-asignatura, #documento-asignatura * { font-family: ${FUENTES[tipografia]} !important; }
-  #documento-asignatura h3, #documento-asignatura h4 { break-after: avoid; }
-  #documento-asignatura dl > div, #documento-asignatura li { break-inside: avoid; }
-}`;
-
-const Seccion: React.FC<{ numero: number; titulo: string; children: React.ReactNode }> = ({
-  numero, titulo, children,
-}) => (
-  <section className="space-y-3">
-    <h3 className="text-base font-bold text-[#050758] border-b border-gray-200 pb-2">
-      {numero}. {titulo}
-    </h3>
-    {children}
-  </section>
-);
-
-// Conserva los saltos de línea y espacios tal como los escribió el usuario.
-const Texto: React.FC<{ valor?: string | null }> = ({ valor }) => (
-  valor?.trim()
-    ? <p className="text-sm text-gray-800 leading-relaxed whitespace-pre-wrap break-words">{valor}</p>
-    : <p className="text-sm text-gray-400 italic">Sin información registrada.</p>
-);
-
-const Lista: React.FC<{ textos: string[] }> = ({ textos }) => (
-  textos.length === 0 ? <Texto /> : (
-    <ol className="list-decimal pl-5 space-y-2 text-sm text-gray-800 leading-relaxed">
-      {textos.map((texto, indice) => (
-        <li key={indice} className="whitespace-pre-wrap break-words">{texto}</li>
-      ))}
-    </ol>
-  )
-);
-
-const Subtitulo: React.FC<{ children: React.ReactNode }> = ({ children }) => (
-  <h4 className="text-sm font-bold text-gray-900">{children}</h4>
-);
-
 export const VerAsignatura: React.FC = () => {
   const { user } = useAuth();
   const navigate = useNavigate();
   const { detalle, cargando, error } = useAsignaturaDetalle();
-  const [modalImprimirAbierto, setModalImprimirAbierto] = useState(false);
-  const [tipografia, setTipografia] = useState<Tipografia>('Arial');
 
   if (!user) return null;
   if (cargando) return <p className="text-xs text-gray-500">Cargando asignatura...</p>;
@@ -89,15 +34,6 @@ export const VerAsignatura: React.FC = () => {
     ...detalle.prerrequisitos.map((item) => item.nombreAsignatura),
     ...detalle.prerrequisitosNoAsignatura.map((item) => item.nombre),
   ];
-  const imprimir = () => {
-    // El modal debe cerrarse y la letra aplicarse antes de abrir la impresión.
-    flushSync(() => setModalImprimirAbierto(false));
-    const tituloAnterior = document.title;
-    document.title = `${asignatura.codigoAsignatura} - ${asignatura.nombreAsignatura}`;
-    window.print();
-    document.title = tituloAnterior;
-  };
-
   const objetivosGenerales = detalle.objetivos.filter((item) => item.tipo === 'general');
   const objetivosEspecificos = detalle.objetivos.filter((item) => item.tipo === 'especifico');
 
@@ -124,7 +60,6 @@ export const VerAsignatura: React.FC = () => {
 
   return (
     <div className="space-y-6 max-w-5xl mx-auto pb-12">
-      <style>{estilosImpresion(tipografia)}</style>
       <div className="flex justify-end">
         <button
           type="button"
@@ -149,14 +84,7 @@ export const VerAsignatura: React.FC = () => {
         </header>
 
         <Seccion numero={1} titulo="Generalidades">
-          <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-8">
-            {generalidades.map(([etiqueta, valor]) => (
-              <div key={etiqueta} className="flex justify-between gap-4 py-2 border-b border-gray-100 text-sm">
-                <dt className="text-gray-500 shrink-0">{etiqueta}</dt>
-                <dd className="font-medium text-gray-900 text-right break-words min-w-0">{valor}</dd>
-              </div>
-            ))}
-          </dl>
+          <Datos datos={generalidades} />
         </Seccion>
 
         <Seccion numero={2} titulo="Descripción">
@@ -224,83 +152,13 @@ export const VerAsignatura: React.FC = () => {
         </Seccion>
       </article>
 
-      <div className="flex items-center justify-end gap-3">
-        <button
-          type="button"
-          onClick={() => navigate('/asignaturas')}
-          className="bg-white border border-gray-300 hover:bg-gray-50 text-gray-700 text-xs font-bold px-5 py-3 rounded-xl shadow-sm transition cursor-pointer"
-        >
-          Salir
-        </button>
-        <button
-          type="button"
-          onClick={() => setModalImprimirAbierto(true)}
-          className="inline-flex items-center gap-2 bg-[#050758] hover:bg-[#090c7a] text-white text-xs font-bold px-6 py-3 rounded-xl shadow-sm transition cursor-pointer"
-        >
-          <Printer className="w-4 h-4" />
-          Imprimir
-        </button>
-      </div>
-
-      {modalImprimirAbierto && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="imprimir-titulo"
-            className="w-full max-w-md bg-white rounded-2xl border border-gray-200 p-6 shadow-xl space-y-4"
-          >
-            <div className="flex items-start justify-between gap-4">
-              <div>
-                <h3 id="imprimir-titulo" className="text-base font-bold text-[#050758]">Imprimir reporte</h3>
-                <p className="text-xs text-gray-500 mt-1">¿Con qué tipo de letra quieres el reporte?</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setModalImprimirAbierto(false)}
-                aria-label="Cerrar"
-                className="text-gray-400 hover:text-gray-700 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              {(Object.keys(FUENTES) as Tipografia[]).map((opcion) => (
-                <button
-                  key={opcion}
-                  type="button"
-                  aria-pressed={tipografia === opcion}
-                  onClick={() => setTipografia(opcion)}
-                  style={{ fontFamily: FUENTES[opcion] }}
-                  className={`px-4 py-3 rounded-xl text-sm font-bold transition cursor-pointer border ${
-                    tipografia === opcion
-                      ? 'border-[#050758] text-[#050758] bg-[#050758]/5'
-                      : 'border-gray-200 text-gray-600 hover:bg-gray-50'
-                  }`}
-                >
-                  {opcion}
-                </button>
-              ))}
-            </div>
-            <div className="flex justify-end gap-3 pt-2">
-              <button
-                type="button"
-                onClick={() => setModalImprimirAbierto(false)}
-                className="bg-white border border-gray-300 hover:bg-gray-50 text-gray-700 text-xs font-bold px-5 py-3 rounded-xl cursor-pointer"
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                onClick={imprimir}
-                className="bg-[#050758] hover:bg-[#090c7a] text-white text-xs font-bold px-5 py-3 rounded-xl cursor-pointer"
-              >
-                Imprimir
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <AccionesDocumento
+        prepararReporte={async () => {
+          const { crearReporteAsignatura } = await import('../../reportes/programaAsignatura');
+          return crearReporteAsignatura(detalle);
+        }}
+        onSalir={() => navigate('/asignaturas')}
+      />
     </div>
   );
 };

@@ -227,7 +227,7 @@ export const DetalleUsuario: React.FC = () => {
                   {detalle.historialCambios.map((cambio) => (
                     <div key={cambio.idRegistroCambio} className="border-l-2 border-[#050758] pl-3.5 text-xs space-y-0.5">
                       <p className="font-bold text-gray-800">{cambio.tituloCambio}</p>
-                      <p className="text-gray-500">{cambio.detalleCambio} · <span className="font-medium">{new Date(cambio.fechaHora).toLocaleString()}</span></p>
+                      <p className="text-gray-500">{cambio.tipoCambio} · <span className="font-medium">{new Date(cambio.fechaHora).toLocaleString()}</span></p>
                     </div>
                   ))}
                 </div>

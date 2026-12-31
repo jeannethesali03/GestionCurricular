@@ -11,6 +11,7 @@ namespace GestionCurricular.Api.Controllers;
 [Route("api/auth")]
 public sealed class AutenticacionController(
     IUsuariosService usuarios,
+    RecuperacionContrasenaService recuperacion,
     SesionPorPestanaService sesiones) : ControllerBase
 {
     /// <summary>Valida una invitación de un solo uso y activa la cuenta con una contraseña nueva.</summary>
@@ -36,6 +37,29 @@ public sealed class AutenticacionController(
         await usuarios.RestablecerContrasenaAsync(request, cancellationToken);
         return NoContent();
     }
+
+    /// <summary>
+    /// Envía un código al correo si pertenece a una cuenta activa. Responde lo mismo
+    /// en cualquier caso, para no revelar qué cuentas existen.
+    /// </summary>
+    [HttpPost("recuperacion")]
+    [ProducesResponseType(StatusCodes.Status202Accepted)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
+    public IActionResult SolicitarRecuperacion(SolicitarRecuperacionRequest request)
+    {
+        recuperacion.Solicitar(request);
+        return Accepted();
+    }
+
+    /// <summary>Canjea el código por la autorización que pide restablecer-contrasena.</summary>
+    [HttpPost("recuperacion/verificar")]
+    [ProducesResponseType(typeof(CodigoRecuperacionVerificadoResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<ActionResult<CodigoRecuperacionVerificadoResponse>> VerificarCodigoRecuperacion(
+        VerificarCodigoRecuperacionRequest request,
+        CancellationToken cancellationToken) =>
+        Ok(new CodigoRecuperacionVerificadoResponse(
+            await recuperacion.VerificarAsync(request, cancellationToken)));
 
     [HttpPost("login")]
     [ProducesResponseType(typeof(SesionUsuarioResponse), StatusCodes.Status200OK)]

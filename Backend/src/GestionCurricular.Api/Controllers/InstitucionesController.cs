@@ -1,3 +1,5 @@
+using GestionCurricular.Api.Seguridad;
+using Microsoft.AspNetCore.Authorization;
 using GestionCurricular.Api.Contracts;
 using GestionCurricular.Api.Services;
 using GestionCurricular.Domain.Entities;
@@ -8,6 +10,7 @@ using Microsoft.EntityFrameworkCore;
 namespace GestionCurricular.Api.Controllers;
 
 [ApiController]
+[Authorize]
 [Route("api/sedes")]
 public sealed class SedesController(
     GestionCurricularDbContext db,
@@ -43,6 +46,7 @@ public sealed class SedesController(
     }
 
     [HttpPost]
+    [SoloSuperUsuario]
     public async Task<ActionResult<SedeResponse>> Crear(
         SedeRequest request,
         CancellationToken cancellationToken)
@@ -64,6 +68,7 @@ public sealed class SedesController(
     }
 
     [HttpPut("{id:int}")]
+    [SoloSuperUsuario]
     public async Task<IActionResult> Actualizar(
         int id,
         SedeRequest request,
@@ -81,6 +86,7 @@ public sealed class SedesController(
     }
 
     [HttpDelete("{id:int}")]
+    [SoloSuperUsuario]
     public async Task<IActionResult> Desactivar(
         int id,
         ConfirmarDesactivacionRequest request,
@@ -89,29 +95,31 @@ public sealed class SedesController(
         await desactivaciones.DesactivarAsync(
             "sede",
             id,
-            request.IdUsuario,
+            User.IdUsuario(),
             request.Codigo,
             cancellationToken);
         return NoContent();
     }
 
     [HttpPost("{id:int}/codigo-desactivacion")]
+    [SoloSuperUsuario]
     public async Task<IActionResult> SolicitarCodigo(
         int id,
         SolicitarCodigoDesactivacionRequest request,
         CancellationToken cancellationToken)
     {
-        await desactivaciones.SolicitarCodigoAsync("sede", id, request.IdUsuario, cancellationToken);
+        await desactivaciones.SolicitarCodigoAsync("sede", id, User.IdUsuario(), cancellationToken);
         return NoContent();
     }
 
     [HttpPut("{id:int}/activar")]
+    [SoloSuperUsuario]
     public async Task<IActionResult> Activar(
         int id,
         ActivarEntidadUniversitariaRequest request,
         CancellationToken cancellationToken)
     {
-        await desactivaciones.ActivarAsync("sede", id, request.IdUsuario, cancellationToken);
+        await desactivaciones.ActivarAsync("sede", id, User.IdUsuario(), cancellationToken);
         return NoContent();
     }
 
@@ -142,6 +150,7 @@ public sealed class SedesController(
 }
 
 [ApiController]
+[Authorize]
 [Route("api/facultades")]
 public sealed class FacultadesController(
     GestionCurricularDbContext db,
@@ -186,6 +195,7 @@ public sealed class FacultadesController(
     }
 
     [HttpPost]
+    [SoloSuperUsuario]
     public async Task<ActionResult<FacultadResponse>> Crear(
         FacultadRequest request,
         CancellationToken cancellationToken)
@@ -229,6 +239,7 @@ public sealed class FacultadesController(
     }
 
     [HttpPut("{id:int}")]
+    [SoloSuperUsuario]
     public async Task<IActionResult> Actualizar(
         int id,
         FacultadRequest request,
@@ -284,6 +295,7 @@ public sealed class FacultadesController(
     }
 
     [HttpDelete("{id:int}")]
+    [SoloSuperUsuario]
     public async Task<IActionResult> Desactivar(
         int id,
         ConfirmarDesactivacionRequest request,
@@ -292,13 +304,14 @@ public sealed class FacultadesController(
         await desactivaciones.DesactivarAsync(
             "facultad",
             id,
-            request.IdUsuario,
+            User.IdUsuario(),
             request.Codigo,
             cancellationToken);
         return NoContent();
     }
 
     [HttpPost("{id:int}/codigo-desactivacion")]
+    [SoloSuperUsuario]
     public async Task<IActionResult> SolicitarCodigo(
         int id,
         SolicitarCodigoDesactivacionRequest request,
@@ -307,18 +320,19 @@ public sealed class FacultadesController(
         await desactivaciones.SolicitarCodigoAsync(
             "facultad",
             id,
-            request.IdUsuario,
+            User.IdUsuario(),
             cancellationToken);
         return NoContent();
     }
 
     [HttpPut("{id:int}/activar")]
+    [SoloSuperUsuario]
     public async Task<IActionResult> Activar(
         int id,
         ActivarEntidadUniversitariaRequest request,
         CancellationToken cancellationToken)
     {
-        await desactivaciones.ActivarAsync("facultad", id, request.IdUsuario, cancellationToken);
+        await desactivaciones.ActivarAsync("facultad", id, User.IdUsuario(), cancellationToken);
         return NoContent();
     }
 
@@ -358,6 +372,7 @@ public sealed class FacultadesController(
 }
 
 [ApiController]
+[Authorize]
 [Route("api/carreras")]
 public sealed class CarrerasController(
     GestionCurricularDbContext db,
@@ -393,6 +408,7 @@ public sealed class CarrerasController(
     }
 
     [HttpPost]
+    [SoloSuperUsuario]
     public async Task<ActionResult<CarreraResponse>> Crear(
         CarreraRequest request,
         CancellationToken cancellationToken)
@@ -456,6 +472,7 @@ public sealed class CarrerasController(
     }
 
     [HttpPut("{id:int}")]
+    [SoloSuperUsuario]
     public async Task<IActionResult> Actualizar(
         int id,
         CarreraRequest request,
@@ -549,6 +566,7 @@ public sealed class CarrerasController(
     }
 
     [HttpDelete("{id:int}")]
+    [SoloSuperUsuario]
     public async Task<IActionResult> Desactivar(
         int id,
         ConfirmarDesactivacionRequest request,
@@ -557,13 +575,14 @@ public sealed class CarrerasController(
         await desactivaciones.DesactivarAsync(
             "carrera",
             id,
-            request.IdUsuario,
+            User.IdUsuario(),
             request.Codigo,
             cancellationToken);
         return NoContent();
     }
 
     [HttpPost("{id:int}/codigo-desactivacion")]
+    [SoloSuperUsuario]
     public async Task<IActionResult> SolicitarCodigo(
         int id,
         SolicitarCodigoDesactivacionRequest request,
@@ -572,18 +591,19 @@ public sealed class CarrerasController(
         await desactivaciones.SolicitarCodigoAsync(
             "carrera",
             id,
-            request.IdUsuario,
+            User.IdUsuario(),
             cancellationToken);
         return NoContent();
     }
 
     [HttpPut("{id:int}/activar")]
+    [SoloSuperUsuario]
     public async Task<IActionResult> Activar(
         int id,
         ActivarEntidadUniversitariaRequest request,
         CancellationToken cancellationToken)
     {
-        await desactivaciones.ActivarAsync("carrera", id, request.IdUsuario, cancellationToken);
+        await desactivaciones.ActivarAsync("carrera", id, User.IdUsuario(), cancellationToken);
         return NoContent();
     }
 

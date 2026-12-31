@@ -10,7 +10,10 @@ public interface IUsuariosService
 
     Task<UsuarioResponse?> ObtenerPorIdAsync(int id, CancellationToken cancellationToken);
 
-    Task<DetalleUsuarioResponse?> ObtenerDetallesAsync(int id, CancellationToken cancellationToken);
+    Task<DetalleUsuarioResponse?> ObtenerDetallesAsync(
+        int id,
+        bool incluirHistorial,
+        CancellationToken cancellationToken);
 
     Task<CatalogosUsuarioResponse> ObtenerCatalogosAsync(CancellationToken cancellationToken);
 

@@ -105,12 +105,15 @@ public class RegistroCambio
     [Column("id_usuario")]
     public int IdUsuario { get; set; }
 
-    [Required, MaxLength(200)]
+    [Required, MaxLength(1000)]
     [Column("titulo_cambio")]
     public string TituloCambio { get; set; } = null!;
 
     [Column("detalle_cambio", TypeName = "mediumtext")]
     public string? DetalleCambio { get; set; }
+
+    [Column("dato_anterior", TypeName = "mediumtext")]
+    public string? DatoAnterior { get; set; }
 
     [Column("tipo_cambio", TypeName = "mediumtext")]
     public string? TipoCambio { get; set; }

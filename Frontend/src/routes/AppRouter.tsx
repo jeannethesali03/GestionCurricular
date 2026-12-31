@@ -3,6 +3,7 @@ import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { LoginPage } from '../pages/auth/LoginPage';
 import { ActivarCuenta } from '../pages/auth/ActivarCuenta';
+import { RecuperarContrasena } from '../pages/auth/RecuperarContrasena';
 import { MainLayout } from '../components/MainLayout';
 import { LayoutEdicionPlan } from '../components/layout/LayoutEdicionPlan';
 
@@ -31,6 +32,7 @@ import { ReferenciasAsignatura } from '../pages/asignaturas/ReferenciasAsignatur
 import { Planes } from '../pages/planes/Planes';
 import { CrearPlanEstudio } from '../pages/planes/CrearPlanEstudio';
 import { DetallePlan } from '../pages/planes/DetallePlan';
+import { VerPlan } from '../pages/planes/VerPlan';
 import { GeneralidadesPlan } from '../pages/planes/GeneralidadesPlan';
 import { FundamentacionPlan } from '../pages/planes/FundamentacionPlan';
 import { JustificacionPlan } from '../pages/planes/JustificacionPlan';
@@ -76,6 +78,7 @@ export const AppRouter: React.FC = () => {
     <BrowserRouter>
       <Routes>
         <Route path="/login" element={<LoginPage />} />
+        <Route path="/recuperar-contrasena" element={<RecuperarContrasena />} />
         <Route path="/activar-cuenta" element={<ActivarCuenta />} />
         <Route path="/restablecer-contrasena" element={<ActivarCuenta modo="restablecimiento" />} />
 
@@ -116,6 +119,7 @@ export const AppRouter: React.FC = () => {
           <Route path="/planes" element={<Planes />} />
           <Route path="/planes/nuevo" element={<CrearPlanEstudio />} />
           <Route path="/planes/:planId" element={<DetallePlan />} />
+          <Route path="/planes/:planId/ver" element={<VerPlan />} />
 
           {/* Vistas de edición de planes protegidas con el layout */}
           <Route element={<LayoutEdicionPlan />}>
@@ -141,7 +145,7 @@ export const AppRouter: React.FC = () => {
           {/* ASIGNACIONES */}
           <Route path="/app/operations/assign" element={<ListadoAsignaciones />} />
           <Route path="/app/operations/assign/nuevo" element={<CrearAsignacion />} />
-          <Route path="/app/operations/assign/editar/:id" element={<EditarAsignacion />} />
+          <Route path="/app/operations/assign/editar/:clave" element={<EditarAsignacion />} />
 
           {/* AUDITORÍA / REGISTRO DE CAMBIOS */}
           <Route path="/registro-cambios" element={<RegistroCambios />} />

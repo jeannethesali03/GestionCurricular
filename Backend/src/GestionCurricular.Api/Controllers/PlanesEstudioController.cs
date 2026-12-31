@@ -4,6 +4,7 @@ using GestionCurricular.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.Authorization;
+using GestionCurricular.Api.Seguridad;
 using GestionCurricular.Api.Services;
 using System.Security.Claims;
 using System.Text.Json;
@@ -15,7 +16,7 @@ namespace GestionCurricular.Api.Controllers;
 [ApiController]
 [Authorize]
 [Route("api/planes-estudio")]
-public sealed class PlanesEstudioController(
+public sealed partial class PlanesEstudioController(
     GestionCurricularDbContext db,
     PlanEdicionLockService locks) : ControllerBase
 {
@@ -34,6 +35,8 @@ public sealed class PlanesEstudioController(
             .AsNoTracking()
             .AsSplitQuery()
             .Include(entity => entity.Carrera)
+                .ThenInclude(carrera => carrera.Facultad)
+                .ThenInclude(facultad => facultad.Sede)
             .Include(entity => entity.UsuariosParticipantes).ThenInclude(relacion => relacion.Usuario)
             .Include(entity => entity.ActividadesAreas)
                 .ThenInclude(area => area.Actividades)
@@ -89,9 +92,11 @@ public sealed class PlanesEstudioController(
             })
             .ToListAsync(cancellationToken);
 
+        var avances = await db.ObtenerAvancesAsync([id], cancellationToken);
+
         return Ok(new
         {
-            plan = ConvertirRespuesta(plan),
+            plan = ConAvance(ConvertirRespuesta(plan), avances),
             participantes = plan.UsuariosParticipantes
                 .Select(relacion => new
                 {
@@ -286,6 +291,7 @@ public sealed class PlanesEstudioController(
             .Include(plan => plan.Carrera)
                 .ThenInclude(carrera => carrera.Facultad)
                 .ThenInclude(facultad => facultad.Sede)
+            .Include(plan => plan.UsuariosParticipantes).ThenInclude(relacion => relacion.Usuario)
             .AsQueryable();
 
         if (!incluirDesactivados)
@@ -317,7 +323,9 @@ public sealed class PlanesEstudioController(
             .OrderBy(plan => plan.IdPlan)
             .ToListAsync(cancellationToken);
 
-        return Ok(planes.Select(ConvertirRespuesta).ToList());
+        var avances = await db.ObtenerAvancesAsync(
+            planes.Select(plan => plan.IdPlan).ToArray(), cancellationToken);
+        return Ok(planes.Select(plan => ConAvance(ConvertirRespuesta(plan), avances)).ToList());
     }
 
     [HttpGet("{id:int}")]
@@ -403,12 +411,14 @@ public sealed class PlanesEstudioController(
         if (!EsSuper(actor.Rol.NombreRol)) return NotFound();
         var plan = await db.PlanesEstudio.FirstOrDefaultAsync(item => item.IdPlan == id, cancellationToken);
         if (plan is null) return NotFound();
+        // Desactivar y reactivar tienen sus propias operaciones, con código y comprobaciones.
+        if (plan.EstadoPlan == EstadoPlanEstudio.Desactivado)
+            return Conflict(new ProblemDetails { Title = "Reactiva el plan antes de cambiar su estado.", Status = 409 });
         plan.EstadoPlan = request.Estado switch
         {
             "borrador" => EstadoPlanEstudio.Borrador,
             "en_revision" => EstadoPlanEstudio.EnRevision,
             "aprobado" => EstadoPlanEstudio.Aprobado,
-            "desactivado" => EstadoPlanEstudio.Desactivado,
             _ => plan.EstadoPlan
         };
         await db.SaveChangesAsync(cancellationToken);
@@ -466,31 +476,42 @@ public sealed class PlanesEstudioController(
         return Ok(ConvertirRespuesta(plan));
     }
 
-    [HttpDelete("{id:int}")]
-    [ProducesResponseType(StatusCodes.Status204NoContent)]
-    [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public async Task<IActionResult> Desactivar(
+    [HttpPost("{id:int}/codigo-desactivacion")]
+    [ProducesResponseType(StatusCodes.Status202Accepted)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
+    public async Task<IActionResult> SolicitarCodigoDesactivacion(
         int id,
+        [FromServices] IDesactivacionesUniversidadService desactivaciones,
         CancellationToken cancellationToken)
     {
-        var actor = await ObtenerUsuarioActualAsync(cancellationToken);
-        if (actor is null) return Unauthorized();
-        if (!EsSuper(actor.Rol.NombreRol)) return NotFound();
-        var plan = await db.PlanesEstudio
-            .FirstOrDefaultAsync(entity => entity.IdPlan == id, cancellationToken);
-        if (plan is null)
-        {
-            return NotFound();
-        }
+        await desactivaciones.SolicitarCodigoAsync("plan", id, User.IdUsuario(), cancellationToken);
+        return Accepted();
+    }
 
-        if (plan.EstadoPlan == EstadoPlanEstudio.Desactivado)
-        {
-            return NoContent();
-        }
+    [HttpDelete("{id:int}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> Desactivar(
+        int id,
+        ConfirmarDesactivacionPlanRequest request,
+        [FromServices] IDesactivacionesUniversidadService desactivaciones,
+        CancellationToken cancellationToken)
+    {
+        await desactivaciones.DesactivarAsync(
+            "plan", id, User.IdUsuario(), request.Codigo, cancellationToken);
+        return NoContent();
+    }
 
-        plan.EstadoPlan = EstadoPlanEstudio.Desactivado;
-        await db.SaveChangesAsync(cancellationToken);
-
+    /// <summary>Reactiva el plan como borrador, sin código.</summary>
+    [HttpPut("{id:int}/activar")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> Activar(
+        int id,
+        [FromServices] IDesactivacionesUniversidadService desactivaciones,
+        CancellationToken cancellationToken)
+    {
+        await desactivaciones.ActivarAsync("plan", id, User.IdUsuario(), cancellationToken);
         return NoContent();
     }
 
@@ -805,8 +826,11 @@ public sealed class PlanesEstudioController(
                 var pares = await db.PlanesAbsorcion.Where(item => item.IdPlan == id)
                     .Select(item => new { Absorbe = item.Asignatura.NombreAsignatura, Absorbida = item.AsignaturaEquivalente.NombreAsignatura })
                     .ToListAsync(cancellationToken);
+                // La tabla de absorción muestra todas las asignaturas del plan.
+                var nombresPlan = await db.PlanesAsignaturas.Where(item => item.IdPlan == id)
+                    .Select(item => item.Asignatura.NombreAsignatura).ToListAsync(cancellationToken);
                 return [plan.PoliticasAbsorcion, plan.JustificacionAbsorcion,
-                    .. pares.SelectMany(item => new[] { item.Absorbe, item.Absorbida })];
+                    .. pares.SelectMany(item => new[] { item.Absorbe, item.Absorbida }), .. nombresPlan];
             case "programacion-actividades":
                 var areas = await db.ActividadesAreas.AsNoTracking().Include(item => item.Actividades)
                     .Where(item => item.IdPlan == id).ToListAsync(cancellationToken);
@@ -1452,6 +1476,17 @@ public sealed class PlanesEstudioController(
         plan.OrientacionMetodologicaTexto = request.OrientacionMetodologica;
     }
 
+    private static PlanEstudioResponse ConAvance(
+        PlanEstudioResponse plan,
+        Dictionary<int, AvancePlan> avances) =>
+        avances.TryGetValue(plan.IdPlan, out var avance)
+            ? plan with
+            {
+                SeccionesCompletas = avance.SeccionesCompletas,
+                AsignaturasVinculadas = avance.AsignaturasVinculadas
+            }
+            : plan;
+
     private static PlanEstudioResponse ConvertirRespuesta(PlanEstudio plan) =>
         new(
             plan.IdPlan,
@@ -1499,6 +1534,7 @@ public sealed class PlanesEstudioController(
             plan.Carrera?.Facultad?.NombreFacultad,
             plan.Carrera?.Facultad?.IdSede,
             plan.Carrera?.Facultad?.Sede?.NombreSede,
-            plan.DuracionSemanas);
+            plan.DuracionSemanas,
+            plan.UsuariosParticipantes.Select(relacion => relacion.Usuario.NombreCompleto).ToArray());
 
 }

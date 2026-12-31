@@ -4,7 +4,7 @@ import { ArrowLeft, CheckCircle2, Info, Save } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { ResultadosPrerrequisito } from '../../components/asignaturas/ResultadosPrerrequisito';
 import { ModalAlertaSalida } from '../../components/modals/ModalAlertaSalida';
-import { asignaturasApi, type AsignaturaApi } from '../../services/asignaturasApi';
+import { asignaturasApi, type PrerrequisitoOpcionApi } from '../../services/asignaturasApi';
 import { useAsignaturaDetalle } from '../../hooks/useAsignaturaDetalle';
 import { formatearDuracion, leerDuracion, MENSAJE_DURACION_INVALIDA } from '../../utils/duracion';
 
@@ -20,7 +20,7 @@ export const GeneralidadesAsignatura: React.FC = () => {
   const [prerrequisito, setPrerrequisito] = useState('Ninguno');
   const [filtroPrerrequisito, setFiltroPrerrequisito] = useState('');
   const [prerrequisitoNoAsignatura, setPrerrequisitoNoAsignatura] = useState('');
-  const [prerrequisitosDisponibles, setPrerrequisitosDisponibles] = useState<AsignaturaApi[]>([]);
+  const [prerrequisitosDisponibles, setPrerrequisitosDisponibles] = useState<PrerrequisitoOpcionApi[]>([]);
   const [areaFormacion, setAreaFormacion] = useState('');
   const [modalidad, setModalidad] = useState<'presencial' | 'semipresencial' | 'nopresencial'>('presencial');
   const [horasCiclo, setHorasCiclo] = useState('');
@@ -60,10 +60,8 @@ export const GeneralidadesAsignatura: React.FC = () => {
           : 'Ninguno',
     );
     setPrerrequisitoNoAsignatura(detalle.prerrequisitosNoAsignatura[0]?.nombre ?? '');
-    asignaturasApi.listar()
-      .then((items) => setPrerrequisitosDisponibles(
-        items.filter((item) => item.idAsignatura !== asignatura.idAsignatura && item.estado === 'activo'),
-      ))
+    asignaturasApi.listarPrerrequisitosDisponibles(asignatura.idAsignatura)
+      .then(setPrerrequisitosDisponibles)
       .catch((error: unknown) => setErrorGuardado(
         error instanceof Error ? error.message : 'No se pudieron cargar los prerrequisitos.',
       ));

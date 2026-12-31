@@ -66,7 +66,6 @@ public class UnitTest1
         var stateFreeTypes = new[]
         {
             typeof(AsignaturaCarrera),
-            typeof(UsuarioParticipanteAsignatura),
             typeof(UnidadDidactica),
             typeof(Contenido),
             typeof(ObjetivoAsignatura),
@@ -74,7 +73,6 @@ public class UnitTest1
             typeof(ReferenciaBibliograficaAsignatura),
             typeof(PrerrequisitoAsignatura),
             typeof(PrerrequisitoNoAsignatura),
-            typeof(UsuarioParticipantePlan),
             typeof(ActividadesArea),
             typeof(Actividad),
             typeof(OrientacionMetodologica),
@@ -98,6 +96,13 @@ public class UnitTest1
         {
             Assert.Null(model.FindEntityType(entityType)!
                 .FindProperty("EstadoRegistro"));
+        }
+
+        foreach (var asignacion in new[] { typeof(UsuarioParticipantePlan), typeof(UsuarioParticipanteAsignatura) })
+        {
+            Assert.Equal(
+                "estado_registro",
+                model.FindEntityType(asignacion)!.FindProperty("EstadoRegistro")!.GetColumnName());
         }
 
         Assert.Equal(

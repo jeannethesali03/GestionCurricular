@@ -141,6 +141,9 @@ public class UsuarioParticipantePlan
     [Column("id_usuario")]
     public int IdUsuario { get; set; }
 
+    [Column("estado_registro", TypeName = "enum('activo','inactivo')")]
+    public EstadoRegistro EstadoRegistro { get; set; }
+
     public PlanEstudio PlanEstudio { get; set; } = null!;
     public Usuario Usuario { get; set; } = null!;
 }

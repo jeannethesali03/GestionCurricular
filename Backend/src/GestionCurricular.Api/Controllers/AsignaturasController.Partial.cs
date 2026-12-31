@@ -87,6 +87,27 @@ public sealed partial class AsignaturasController
         return NoContent();
     }
 
+    [HttpGet("{id:int}/prerrequisitos-disponibles")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public async Task<ActionResult<IReadOnlyList<PrerrequisitoOpcionResponse>>> ObtenerPrerrequisitosDisponibles(
+        int id,
+        CancellationToken cancellationToken)
+    {
+        var usuario = await ObtenerUsuarioActualAsync(cancellationToken);
+        if (usuario is null) return Unauthorized();
+        if (!await PuedeEditarAsync(usuario, id, cancellationToken)) return Forbid();
+
+        return Ok(await PrerrequisitosPermitidos(usuario)
+            .Where(item => item.IdAsignatura != id)
+            .OrderBy(item => item.NombreAsignatura)
+            .Select(item => new PrerrequisitoOpcionResponse(
+                item.IdAsignatura,
+                item.CodigoAsignatura,
+                item.NombreAsignatura,
+                item.Facultad == null ? null : item.Facultad.NombreFacultad))
+            .ToListAsync(cancellationToken));
+    }
+
     [HttpPut("{id:int}/generalidades")]
     public async Task<IActionResult> ActualizarGeneralidades(
         int id,
@@ -122,14 +143,9 @@ public sealed partial class AsignaturasController
         }
         if (request.IdPrerrequisitoAsignatura == id
             || (request.IdPrerrequisitoAsignatura.HasValue
-                && (!await db.Asignaturas.AnyAsync(item =>
-                    item.IdAsignatura == request.IdPrerrequisitoAsignatura
-                    && item.EstadoAsignatura == EstadoAsignatura.Activo,
-                    cancellationToken)
-                    || !await PuedeVerAsync(
-                        usuario,
-                        request.IdPrerrequisitoAsignatura.Value,
-                        cancellationToken))))
+                && !await PrerrequisitosPermitidos(usuario).AnyAsync(
+                    item => item.IdAsignatura == request.IdPrerrequisitoAsignatura,
+                    cancellationToken)))
         {
             return BadRequest(new ProblemDetails
             {
@@ -461,18 +477,21 @@ public sealed partial class AsignaturasController
         }
 
         if (!EsUsuarioEstandar(usuario)) return query.Where(_ => false);
+        // Tener asignado un plan no da acceso a sus asignaturas: cada una se asigna aparte.
         return query.Where(asignatura =>
-            asignatura.UsuariosParticipantes.Any(relacion => relacion.IdUsuario == usuario.IdUsuario)
-            || db.PlanesAsignaturas.Any(planAsignatura =>
-                planAsignatura.IdAsignatura == asignatura.IdAsignatura
-                && db.UsuariosParticipantesPlan.Any(participacion =>
-                    participacion.IdUsuario == usuario.IdUsuario
-                    && participacion.IdPlan == planAsignatura.IdPlan
-                    && (participacion.PlanEstudio.EstadoPlan == null
-                        || participacion.PlanEstudio.EstadoPlan != EstadoPlanEstudio.Desactivado)
-                    && participacion.PlanEstudio.Carrera.EstadoRegistro == EstadoRegistro.Activo
-                    && participacion.PlanEstudio.Carrera.Facultad.EstadoRegistro == EstadoRegistro.Activo
-                    && participacion.PlanEstudio.Carrera.Facultad.Sede.EstadoRegistro == EstadoRegistro.Activo)));
+            asignatura.UsuariosParticipantes.Any(relacion => relacion.IdUsuario == usuario.IdUsuario));
+    }
+
+    // Para elegir un prerrequisito el usuario estándar necesita los nombres de las asignaturas
+    // de su facultad, aunque no pueda abrirlas.
+    private IQueryable<Asignatura> PrerrequisitosPermitidos(Usuario usuario)
+    {
+        var activas = db.Asignaturas.AsNoTracking()
+            .Where(asignatura => asignatura.EstadoAsignatura == EstadoAsignatura.Activo);
+        return EsUsuarioEstandar(usuario)
+            ? activas.Where(asignatura => asignatura.IdFacultad != null
+                && asignatura.IdFacultad == usuario.IdFacultad)
+            : AplicarAlcance(activas, usuario);
     }
 
     private async Task<bool> PuedeVerAsync(
@@ -496,22 +515,10 @@ public sealed partial class AsignaturasController
         }
 
         if (!EsUsuarioEstandar(usuario)) return false;
-        var asignaturaActiva = await db.Asignaturas.AnyAsync(item =>
-            item.IdAsignatura == idAsignatura && item.EstadoAsignatura == EstadoAsignatura.Activo,
-            cancellationToken);
-        return asignaturaActiva && await db.Asignaturas.AnyAsync(item =>
+        return await db.Asignaturas.AnyAsync(item =>
             item.IdAsignatura == idAsignatura
-            && (item.UsuariosParticipantes.Any(relacion => relacion.IdUsuario == usuario.IdUsuario)
-                || db.PlanesAsignaturas.Any(planAsignatura =>
-                    planAsignatura.IdAsignatura == item.IdAsignatura
-                    && db.UsuariosParticipantesPlan.Any(participacion =>
-                        participacion.IdUsuario == usuario.IdUsuario
-                        && participacion.IdPlan == planAsignatura.IdPlan
-                        && (participacion.PlanEstudio.EstadoPlan == null
-                            || participacion.PlanEstudio.EstadoPlan != EstadoPlanEstudio.Desactivado)
-                        && participacion.PlanEstudio.Carrera.EstadoRegistro == EstadoRegistro.Activo
-                        && participacion.PlanEstudio.Carrera.Facultad.EstadoRegistro == EstadoRegistro.Activo
-                        && participacion.PlanEstudio.Carrera.Facultad.Sede.EstadoRegistro == EstadoRegistro.Activo))),
+            && item.EstadoAsignatura == EstadoAsignatura.Activo
+            && item.UsuariosParticipantes.Any(relacion => relacion.IdUsuario == usuario.IdUsuario),
             cancellationToken);
     }
 
@@ -532,41 +539,8 @@ public sealed partial class AsignaturasController
             && facultad.Sede.EstadoRegistro == EstadoRegistro.Activo,
             cancellationToken);
 
-    private async Task<HashSet<int>> ObtenerIdsAsignadosPorPlanAsync(
-        int idUsuario,
-        CancellationToken cancellationToken)
-    {
-        return await db.UsuariosParticipantesPlan.AsNoTracking()
-            .Where(relacion => relacion.IdUsuario == idUsuario
-                && (relacion.PlanEstudio.EstadoPlan == null
-                    || relacion.PlanEstudio.EstadoPlan != EstadoPlanEstudio.Desactivado)
-                && relacion.PlanEstudio.Carrera.EstadoRegistro == EstadoRegistro.Activo
-                && relacion.PlanEstudio.Carrera.Facultad.EstadoRegistro == EstadoRegistro.Activo
-                && relacion.PlanEstudio.Carrera.Facultad.Sede.EstadoRegistro == EstadoRegistro.Activo)
-            .SelectMany(relacion => relacion.PlanEstudio.Asignaturas)
-            .Select(relacion => relacion.IdAsignatura)
-            .Distinct()
-            .ToHashSetAsync(cancellationToken);
-    }
-
-    private async Task<AsignaturaResponse> ConvertirRespuestaAsync(
-        Asignatura asignatura,
-        int idUsuario,
-        CancellationToken cancellationToken)
-    {
-        var idsPorPlan = await ObtenerIdsAsignadosPorPlanAsync(idUsuario, cancellationToken);
-        var asignadaDirectamente = await db.UsuariosParticipantesAsignatura.AnyAsync(relacion =>
-            relacion.IdUsuario == idUsuario && relacion.IdAsignatura == asignatura.IdAsignatura,
-            cancellationToken);
-        return ConvertirRespuesta(
-            asignatura,
-            idsPorPlan.Contains(asignatura.IdAsignatura),
-            asignadaDirectamente);
-    }
-
     private async Task<AsignaturaResponse> ObtenerRespuestaAsync(
         int id,
-        int idUsuario,
         CancellationToken cancellationToken)
     {
         var asignatura = await db.Asignaturas.AsNoTracking()
@@ -580,7 +554,7 @@ public sealed partial class AsignaturasController
             .Include(item => item.UnidadesDidacticas)
             .Include(item => item.ReferenciasBibliograficas)
             .FirstAsync(item => item.IdAsignatura == id, cancellationToken);
-        return await ConvertirRespuestaAsync(asignatura, idUsuario, cancellationToken);
+        return ConvertirRespuesta(asignatura);
     }
 
     private async Task<IReadOnlyList<object>> ObtenerPlanesAsync(
@@ -596,6 +570,15 @@ public sealed partial class AsignaturasController
                 nombreCarrera = plan.PlanEstudio.Carrera.NombreCarrera,
                 cicloInicio = plan.PlanEstudio.CicloInicio,
                 cicloFin = plan.PlanEstudio.CicloFin,
+                modalidad = plan.PlanEstudio.Modalidad.ToString().ToLower(),
+                nombreFacultad = plan.PlanEstudio.Carrera.Facultad.NombreFacultad,
+                // Correlativo dentro del plan: el orden se guarda por ciclo.
+                correlativo = 1 + db.PlanesAsignaturas.Count(otra => otra.IdPlan == plan.IdPlan
+                    && (otra.NumeroCiclo < plan.NumeroCiclo
+                        || (otra.NumeroCiclo == plan.NumeroCiclo
+                            && (otra.NumeroOrden < plan.NumeroOrden
+                                || (otra.NumeroOrden == plan.NumeroOrden
+                                    && otra.IdAsignatura < plan.IdAsignatura))))),
                 estadoPlan = plan.PlanEstudio.EstadoPlan == null ? "borrador" : plan.PlanEstudio.EstadoPlan.ToString(),
                 plan.NumeroCiclo,
                 plan.NumeroOrden

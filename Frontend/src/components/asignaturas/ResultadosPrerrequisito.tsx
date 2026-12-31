@@ -1,14 +1,12 @@
 import React from 'react';
-import type { AsignaturaApi } from '../../services/asignaturasApi';
+import type { PrerrequisitoOpcionApi } from '../../services/asignaturasApi';
+import { normalizar } from '../../utils/texto';
 
 interface Props {
   busqueda: string;
-  opciones: AsignaturaApi[];
+  opciones: PrerrequisitoOpcionApi[];
   onSeleccionar: (idAsignatura: string) => void;
 }
-
-const normalizar = (texto: string) =>
-  texto.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase();
 
 // Un <select> nativo no se despliega al escribir, por eso las coincidencias se muestran bajo el buscador.
 export const ResultadosPrerrequisito: React.FC<Props> = ({ busqueda, opciones, onSeleccionar }) => {

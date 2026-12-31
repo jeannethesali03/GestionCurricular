@@ -2,8 +2,9 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Search, Info, Plus, ShieldCheck, Eye, Edit3, Trash2, RotateCcw, X } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
-import { universidadApi } from '../../services/universidadApi';
+import { universidadApi, type FacultadApi } from '../../services/universidadApi';
 import { asignaturasApi, ErrorAsignaturas, type AsignaturaApi } from '../../services/asignaturasApi';
+import { normalizar } from '../../utils/texto';
 
 export interface AsignaturaPrograma {
   id: string;
@@ -11,11 +12,10 @@ export interface AsignaturaPrograma {
   codigo: string;
   unidadesValorativas: number;
   responsable: string;
+  idFacultad: number | null;
   facultad: string;
-  sede: string;
+  idSede: number | null;
   estado: 'activo' | 'inactivo';
-  asignadaPorPlan: boolean;
-  asignadaDirectamente: boolean;
 }
 
 export const AsignaturasUsuario: React.FC = () => {
@@ -25,13 +25,12 @@ export const AsignaturasUsuario: React.FC = () => {
   const [asignaturas, setAsignaturas] = useState<AsignaturaPrograma[]>([]);
   const [cargando, setCargando] = useState<boolean>(true);
   const [sedesActivas, setSedesActivas] = useState<{ id: number; nombre: string }[]>([]);
-  const [facultadesDisponibles, setFacultadesDisponibles] = useState<string[]>([]);
+  const [facultadesDisponibles, setFacultadesDisponibles] = useState<FacultadApi[]>([]);
   const [errorFacultades, setErrorFacultades] = useState('');
   const [errorAsignaturas, setErrorAsignaturas] = useState('');
   const [busqueda, setBusqueda] = useState('');
   const [facultadFiltro, setFacultadFiltro] = useState('Todas');
   const [sedeFiltro, setSedeFiltro] = useState('Todas');
-  const [origenFiltro, setOrigenFiltro] = useState('Todas');
   const [estadoFiltro, setEstadoFiltro] = useState<'Todas' | 'activo' | 'inactivo'>('Todas');
   const [recarga, setRecarga] = useState(0);
   const [asignaturaPendiente, setAsignaturaPendiente] = useState<AsignaturaPrograma | null>(null);
@@ -42,6 +41,7 @@ export const AsignaturasUsuario: React.FC = () => {
 
   const rolActual = (user?.rol as string) || '';
   const esAdministrador = rolActual === 'ADMINISTRADOR';
+  const esSuperUsuario = rolActual === 'SUPER_USUARIO';
   const esEstandar = rolActual === 'USUARIO_ESTANDAR' || rolActual === 'USUARIO';
 
   useEffect(() => {
@@ -66,12 +66,14 @@ export const AsignaturasUsuario: React.FC = () => {
     return () => { vigente = false; };
   }, [user, rolActual, recarga]);
 
+  // Sede y facultad solo se filtran con alcance global; los demás ven una única facultad.
   useEffect(() => {
+    if (!esSuperUsuario) return;
     let vigente = true;
     Promise.all([universidadApi.listarFacultades(), universidadApi.listarSedes()])
       .then(([facultades, sedes]) => {
         if (vigente) {
-          setFacultadesDisponibles(facultades.map((facultad) => facultad.nombreFacultad));
+          setFacultadesDisponibles(facultades);
           setSedesActivas(sedes.map((sede) => ({ id: sede.idSede, nombre: sede.nombreSede })));
         }
       })
@@ -83,28 +85,28 @@ export const AsignaturasUsuario: React.FC = () => {
         }
       });
     return () => { vigente = false; };
-  }, []);
+  }, [esSuperUsuario]);
+
+  // Al elegir una sede solo se ofrecen sus facultades; el nombre puede repetirse entre sedes.
+  const facultadesDeSede = facultadesDisponibles.filter((facultad) =>
+    sedeFiltro === 'Todas' || String(facultad.idSede) === sedeFiltro);
 
   const coincidencias = useMemo(() => {
-    return asignaturas.filter((item) => {
-      const coincideTexto =
-        item.nombre.toLowerCase().includes(busqueda.toLowerCase()) ||
-        item.codigo.toLowerCase().includes(busqueda.toLowerCase());
+    const texto = normalizar(busqueda.trim());
+    return asignaturas.filter((item) =>
+      normalizar(`${item.codigo} ${item.nombre}`).includes(texto)
+      && (sedeFiltro === 'Todas' || String(item.idSede) === sedeFiltro)
+      && (facultadFiltro === 'Todas' || String(item.idFacultad) === facultadFiltro));
+  }, [asignaturas, busqueda, facultadFiltro, sedeFiltro]);
 
-      const coincideSede = rolActual !== 'SUPER_USUARIO'
-        || sedeFiltro === 'Todas'
-        || item.sede === sedeFiltro;
-      const coincideFacultad = rolActual !== 'SUPER_USUARIO'
-        || facultadFiltro === 'Todas'
-        || item.facultad === facultadFiltro;
-      const coincideOrigen = rolActual !== 'USUARIO' && rolActual !== 'USUARIO_ESTANDAR'
-        || origenFiltro === 'Todas'
-        || (origenFiltro === 'Planes asignados' && item.asignadaPorPlan)
-        || (origenFiltro === 'Asignadas directamente' && item.asignadaDirectamente);
-
-      return coincideTexto && coincideSede && coincideFacultad && coincideOrigen;
-    });
-  }, [asignaturas, busqueda, facultadFiltro, sedeFiltro, origenFiltro, rolActual]);
+  const hayFiltros = busqueda !== '' || sedeFiltro !== 'Todas'
+    || facultadFiltro !== 'Todas' || estadoFiltro !== 'Todas';
+  const limpiarFiltros = () => {
+    setBusqueda('');
+    setSedeFiltro('Todas');
+    setFacultadFiltro('Todas');
+    setEstadoFiltro('Todas');
+  };
 
   // Las inactivas siempre quedan al final del catálogo.
   const asignaturasFiltradas = useMemo(() => coincidencias
@@ -231,7 +233,7 @@ export const AsignaturasUsuario: React.FC = () => {
         <Info className="w-4 h-4 text-[#050758] shrink-0" />
         <p className="text-xs font-semibold text-[#050758]">
           {rolActual === 'USUARIO_ESTANDAR' || rolActual === 'USUARIO'
-            ? `Se muestran las ${asignaturasFiltradas.length} asignaturas de tus planes y las que te asignaron directamente.`
+            ? 'Solo ves las asignaturas que te han sido asignadas, con permiso de edición.'
             : `Visualizando catálogo completo con permisos de edición habilitados.`}
         </p>
       </div>
@@ -249,12 +251,14 @@ export const AsignaturasUsuario: React.FC = () => {
 
         <div className="bg-white rounded-2xl border border-gray-200/80 p-6 shadow-[0_1px_3px_rgba(0,0,0,0.02)]">
           <p className="text-3xl font-extrabold text-[#050758]">
-            {esAdministrador || facultadFiltro !== 'Todas' ? 1 : facultadesDisponibles.length}
+            {!esSuperUsuario || facultadFiltro !== 'Todas' ? 1 : facultadesDeSede.length}
           </p>
           <p className="text-xs font-bold text-gray-800 mt-3">
-            {esAdministrador
+            {!esSuperUsuario
               ? user.facultadNombre || 'Tu facultad'
-              : facultadFiltro === 'Todas' ? 'Facultades en sistema' : `Facultad de ${facultadFiltro}`}
+              : facultadFiltro !== 'Todas'
+                ? `Facultad de ${facultadesDeSede.find((facultad) => String(facultad.idFacultad) === facultadFiltro)?.nombreFacultad ?? ''}`
+                : sedeFiltro === 'Todas' ? 'Facultades en sistema' : 'Facultades en la sede'}
           </p>
         </div>
 
@@ -288,7 +292,7 @@ export const AsignaturasUsuario: React.FC = () => {
         {/* Barra de Filtros con selector de facultad para Superusuario */}
         <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
           <div className={`border border-gray-200 rounded-xl px-3.5 py-2 flex flex-col justify-center ${
-            rolActual === 'SUPER_USUARIO' ? 'md:col-span-4' : 'md:col-span-6'
+            esSuperUsuario ? 'md:col-span-3' : esEstandar ? 'md:col-span-10' : 'md:col-span-7'
           }`}>
             <label className="text-[10px] font-medium text-gray-400">
               Buscar asignatura
@@ -311,12 +315,15 @@ export const AsignaturasUsuario: React.FC = () => {
                 <label className="text-[10px] font-medium text-gray-400">Sede</label>
                 <select
                   value={sedeFiltro}
-                  onChange={(e) => setSedeFiltro(e.target.value)}
+                  onChange={(e) => {
+                    setSedeFiltro(e.target.value);
+                    setFacultadFiltro('Todas');
+                  }}
                   className="w-full text-xs font-medium text-gray-800 bg-transparent mt-0.5 focus:outline-none cursor-pointer"
                 >
                   <option value="Todas">Todas las sedes</option>
                   {sedesActivas.map((sede) => (
-                    <option key={sede.id} value={sede.nombre}>{sede.nombre}</option>
+                    <option key={sede.id} value={sede.id}>{sede.nombre}</option>
                   ))}
                 </select>
               </div>
@@ -328,8 +335,10 @@ export const AsignaturasUsuario: React.FC = () => {
                   className="w-full text-xs font-medium text-gray-800 bg-transparent mt-0.5 focus:outline-none cursor-pointer"
                 >
                   <option value="Todas">Todas las facultades</option>
-                  {facultadesDisponibles.map((fac) => (
-                    <option key={fac} value={fac}>{fac}</option>
+                  {facultadesDeSede.map((fac) => (
+                    <option key={fac.idFacultad} value={fac.idFacultad}>
+                      {fac.nombreFacultad}{sedeFiltro === 'Todas' && fac.nombreSede ? ` (${fac.nombreSede})` : ''}
+                    </option>
                   ))}
                 </select>
               </div>
@@ -337,35 +346,28 @@ export const AsignaturasUsuario: React.FC = () => {
           )}
 
           {!esEstandar && (
-            <div className="md:col-span-3 border border-gray-200 rounded-xl px-3.5 py-2 flex flex-col justify-center">
+            <div className={`${esSuperUsuario ? 'md:col-span-2' : 'md:col-span-3'} border border-gray-200 rounded-xl px-3.5 py-2 flex flex-col justify-center`}>
               <label className="text-[10px] font-medium text-gray-400">Estado</label>
               <select
                 value={estadoFiltro}
                 onChange={(e) => setEstadoFiltro(e.target.value as typeof estadoFiltro)}
                 className="w-full text-xs font-medium text-gray-800 bg-transparent mt-0.5 focus:outline-none cursor-pointer"
               >
-                <option value="Todas">Todas las asignaturas</option>
+                <option value="Todas">Todas</option>
                 <option value="activo">Activas</option>
                 <option value="inactivo">Inactivas</option>
               </select>
             </div>
           )}
 
-          {(rolActual === 'USUARIO_ESTANDAR' || rolActual === 'USUARIO') && (
-            <div className="md:col-span-3 border border-gray-200 rounded-xl px-3.5 py-2 flex flex-col justify-center">
-              <label className="text-[10px] font-medium text-gray-400">Origen de asignación</label>
-              <select
-                value={origenFiltro}
-                onChange={(e) => setOrigenFiltro(e.target.value)}
-                className="w-full text-xs font-medium text-gray-800 bg-transparent mt-0.5 focus:outline-none cursor-pointer"
-              >
-                <option value="Todas">Todos los orígenes</option>
-                <option value="Planes asignados">Planes asignados</option>
-                <option value="Asignadas directamente">Asignadas directamente</option>
-              </select>
-            </div>
-          )}
-
+          <button
+            type="button"
+            onClick={limpiarFiltros}
+            disabled={!hayFiltros}
+            className="md:col-span-2 bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-bold py-3 px-4 rounded-xl transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            Borrar filtros
+          </button>
         </div>
         {errorFacultades && (
           <div role="alert" className="bg-red-50 border border-red-200 text-red-700 rounded-xl px-4 py-3">
@@ -404,7 +406,11 @@ export const AsignaturasUsuario: React.FC = () => {
               ) : asignaturasFiltradas.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="py-8 text-center text-gray-400">
-                    No hay asignaturas disponibles para mostrar.
+                    {hayFiltros
+                      ? 'Ninguna asignatura coincide con los filtros.'
+                      : esEstandar
+                        ? 'Aún no tienes asignaturas asignadas.'
+                        : 'No hay asignaturas disponibles para mostrar.'}
                   </td>
                 </tr>
               ) : (
@@ -621,10 +627,9 @@ function convertirAsignatura(asignatura: AsignaturaApi): AsignaturaPrograma {
     codigo: asignatura.codigoAsignatura,
     unidadesValorativas: asignatura.unidadesValorativas,
     responsable: asignatura.responsable || 'Sin asignar',
+    idFacultad: asignatura.idFacultad,
     facultad: asignatura.nombreFacultad || 'Sin facultad',
-    sede: asignatura.nombreSede || 'Sin sede',
+    idSede: asignatura.idSede,
     estado: asignatura.estado,
-    asignadaPorPlan: asignatura.asignadaPorPlan,
-    asignadaDirectamente: asignatura.asignadaDirectamente,
   };
 }

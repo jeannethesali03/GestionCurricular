@@ -19,6 +19,7 @@ export const ActivarCuenta: React.FC<{ modo?: ModoContrasena }> = ({
   const [guardando, setGuardando] = useState(false);
   const [completada, setCompletada] = useState(false);
   const esRestablecimiento = modo === 'restablecimiento';
+  const desdeCodigo = (location.state as { desdeCodigo?: boolean } | null)?.desdeCodigo === true;
   const titulo = completada
     ? esRestablecimiento ? 'Contraseña actualizada' : 'Cuenta activada'
     : esRestablecimiento ? 'Cambia tu contraseña' : 'Activa tu cuenta';
@@ -27,7 +28,9 @@ export const ActivarCuenta: React.FC<{ modo?: ModoContrasena }> = ({
       ? 'Tu contraseña fue actualizada. Ya puedes iniciar sesión con la nueva contraseña.'
       : 'Tu contraseña fue configurada y ya puedes iniciar sesión.'
     : esRestablecimiento
-      ? 'Crea una contraseña nueva. El enlace solo puede utilizarse una vez y vence en 24 horas.'
+      ? desdeCodigo
+        ? 'Código correcto. Elige tu contraseña nueva en los próximos 15 minutos; después volverás al inicio de sesión.'
+        : 'Crea una contraseña nueva. El enlace solo puede utilizarse una vez y vence en 24 horas.'
       : 'Para activar tu cuenta, crea una contraseña personal. El enlace solo puede utilizarse una vez y vence en 24 horas.';
   const textoAccion = guardando
     ? esRestablecimiento ? 'Guardando contraseña...' : 'Activando cuenta...'
@@ -52,6 +55,10 @@ export const ActivarCuenta: React.FC<{ modo?: ModoContrasena }> = ({
     try {
       if (modo === 'restablecimiento') {
         await usuariosApi.restablecerContrasena(token, nuevaContrasena);
+        if (desdeCodigo) {
+          navigate('/login', { replace: true, state: { contrasenaActualizada: true } });
+          return;
+        }
       } else {
         await usuariosApi.activarCuenta(token, nuevaContrasena);
       }

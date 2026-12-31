@@ -37,7 +37,6 @@ export interface DetalleUsuario {
   historialCambios: {
     idRegistroCambio: number;
     tituloCambio: string;
-    detalleCambio: string | null;
     tipoCambio: string | null;
     fechaHora: string;
   }[];
@@ -114,6 +113,16 @@ export const usuariosApi = {
     request<void>('/api/auth/restablecer-contrasena', {
       method: 'POST',
       body: JSON.stringify({ token, nuevaContrasena }),
+    }),
+  solicitarRecuperacion: (correo: string) =>
+    request<void>('/api/auth/recuperacion', {
+      method: 'POST',
+      body: JSON.stringify({ correo }),
+    }),
+  verificarCodigoRecuperacion: (correo: string, codigo: string) =>
+    request<{ token: string }>('/api/auth/recuperacion/verificar', {
+      method: 'POST',
+      body: JSON.stringify({ correo, codigo }),
     }),
   actualizarPerfil: (
     id: string | number,

@@ -56,7 +56,7 @@ public sealed partial class AsignaturasController(
 
         return Ok(new
         {
-            asignatura = await ConvertirRespuestaAsync(asignatura, usuario.IdUsuario, cancellationToken),
+            asignatura = ConvertirRespuesta(asignatura),
             estado = asignatura.EstadoAsignatura == EstadoAsignatura.Activo ? "activo" : "inactivo",
             planes = await ObtenerPlanesAsync(id, cancellationToken),
             carreras = asignatura.Carreras
@@ -221,21 +221,7 @@ public sealed partial class AsignaturasController(
             .OrderBy(asignatura => asignatura.IdAsignatura)
             .ToListAsync(cancellationToken);
 
-        var idsDirectos = new HashSet<int>();
-        var idsPorPlan = new HashSet<int>();
-        if (EsUsuarioEstandar(usuario))
-        {
-            idsDirectos = await db.UsuariosParticipantesAsignatura.AsNoTracking()
-                .Where(relacion => relacion.IdUsuario == usuario.IdUsuario)
-                .Select(relacion => relacion.IdAsignatura)
-                .ToHashSetAsync(cancellationToken);
-            idsPorPlan = await ObtenerIdsAsignadosPorPlanAsync(usuario.IdUsuario, cancellationToken);
-        }
-
-        return Ok(asignaturas.Select(asignatura =>
-            ConvertirRespuesta(asignatura,
-                idsPorPlan.Contains(asignatura.IdAsignatura),
-                idsDirectos.Contains(asignatura.IdAsignatura))).ToList());
+        return Ok(asignaturas.Select(ConvertirRespuesta).ToList());
     }
 
     [HttpGet("{id:int}")]
@@ -263,7 +249,7 @@ public sealed partial class AsignaturasController(
 
         return asignatura is null
             ? NotFound()
-            : Ok(await ConvertirRespuestaAsync(asignatura, usuario.IdUsuario, cancellationToken));
+            : Ok(ConvertirRespuesta(asignatura));
     }
 
     [HttpPost]
@@ -371,7 +357,7 @@ public sealed partial class AsignaturasController(
         return CreatedAtAction(
             nameof(ObtenerPorId),
             new { id = asignatura.IdAsignatura },
-            await ObtenerRespuestaAsync(asignatura.IdAsignatura, usuario.IdUsuario, cancellationToken));
+            await ObtenerRespuestaAsync(asignatura.IdAsignatura, cancellationToken));
     }
 
     [HttpPut("{id:int}")]
@@ -462,7 +448,7 @@ public sealed partial class AsignaturasController(
         ReemplazarFuentesElectronicas(asignatura, request.FuentesElectronicas);
         await db.SaveChangesAsync(cancellationToken);
 
-        return Ok(await ObtenerRespuestaAsync(id, usuario.IdUsuario, cancellationToken));
+        return Ok(await ObtenerRespuestaAsync(id, cancellationToken));
     }
 
     [HttpDelete("{id:int}")]
@@ -573,10 +559,7 @@ public sealed partial class AsignaturasController(
         }
     }
 
-    private static AsignaturaResponse ConvertirRespuesta(
-        Asignatura asignatura,
-        bool asignadaPorPlan = false,
-        bool asignadaDirectamente = false)
+    private static AsignaturaResponse ConvertirRespuesta(Asignatura asignatura)
     {
         var carrera = asignatura.Carreras.FirstOrDefault()?.Carrera;
         var facultad = asignatura.Facultad ?? carrera?.Facultad;
@@ -622,8 +605,6 @@ public sealed partial class AsignaturasController(
             facultad?.Sede.NombreSede,
             asignatura.UsuariosParticipantes.FirstOrDefault()?.Usuario.NombreCompleto,
             seccionesCompletas,
-            7,
-            asignadaPorPlan,
-            asignadaDirectamente);
+            7);
     }
 }

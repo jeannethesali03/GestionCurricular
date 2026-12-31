@@ -94,7 +94,6 @@ public sealed record AsignaturaUsuarioResponse(
 public sealed record CambioUsuarioResponse(
     int IdRegistroCambio,
     string TituloCambio,
-    string? DetalleCambio,
     string? TipoCambio,
     DateTimeOffset FechaHora);
 
